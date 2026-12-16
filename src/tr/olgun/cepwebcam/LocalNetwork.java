@@ -13,14 +13,20 @@ final class LocalNetwork {
     final String interfaceName;
     final boolean hotspot;
     final long networkId;
+    final boolean localTest;
     LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean hotspot) {
         this(address,prefix,interfaceName,hotspot,0);
     }
     LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean hotspot,long networkId) {
-        if(!isPrivate(address)||prefix<8||prefix>30||interfaceName==null||interfaceName.isEmpty())
-            throw new IllegalArgumentException("A private IPv4 Wi-Fi subnet is required");
-        this.address=address;this.prefix=prefix;this.interfaceName=interfaceName;this.hotspot=hotspot;this.networkId=networkId;
+        this(address,prefix,interfaceName,hotspot,networkId,false);
     }
+    private LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean hotspot,long networkId,boolean localTest){
+        if((!isPrivate(address)&&!(localTest&&address.isLoopbackAddress()))||prefix<8||prefix>30||interfaceName==null||interfaceName.isEmpty())
+            throw new IllegalArgumentException("A private IPv4 Wi-Fi subnet is required");
+        this.address=address;this.prefix=prefix;this.interfaceName=interfaceName;this.hotspot=hotspot;this.networkId=networkId;this.localTest=localTest;
+    }
+    // Test-only endpoint cannot bind or send to any non-loopback address.
+    static LocalNetwork loopbackForTest(){return new LocalNetwork(InetAddress.getLoopbackAddress(),8,"lo",false,0,true);}
     static boolean isPrivate(InetAddress a){
         if(!(a instanceof Inet4Address))return false;
         byte[] b=a.getAddress();int x=b[0]&255,y=b[1]&255;
@@ -30,6 +36,7 @@ final class LocalNetwork {
         byte[] b=a.getAddress();return ((b[0]&255L)<<24)|((b[1]&255L)<<16)|((b[2]&255L)<<8)|(b[3]&255L);
     }
     boolean allows(InetAddress peer){
+        if(localTest)return peer.isLoopbackAddress();
         if(!isPrivate(peer))return false;
         long mask=(0xffffffffL<<(32-prefix))&0xffffffffL;
         long net=numeric(address)&mask,p=numeric(peer);
@@ -45,7 +52,7 @@ final class LocalNetwork {
     @Override public boolean equals(Object other){
         if(!(other instanceof LocalNetwork))return false;
         LocalNetwork n=(LocalNetwork)other;
-        return address.equals(n.address)&&prefix==n.prefix&&interfaceName.equals(n.interfaceName)&&hotspot==n.hotspot&&networkId==n.networkId;
+        return address.equals(n.address)&&prefix==n.prefix&&interfaceName.equals(n.interfaceName)&&hotspot==n.hotspot&&networkId==n.networkId&&localTest==n.localTest;
     }
-    @Override public int hashCode(){return Objects.hash(address,prefix,interfaceName,hotspot,networkId);}
+    @Override public int hashCode(){return Objects.hash(address,prefix,interfaceName,hotspot,networkId,localTest);}
 }

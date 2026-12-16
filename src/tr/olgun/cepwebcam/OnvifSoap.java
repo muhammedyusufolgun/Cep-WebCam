@@ -1,0 +1,118 @@
+package tr.olgun.cepwebcam;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import javax.xml.parsers.*;
+import org.w3c.dom.*;
+import org.xml.sax.InputSource;
+
+/** Minimal ONVIF Device and Media 1 SOAP implementation for one local JPEG camera. */
+final class OnvifSoap {
+    static final String SOAP="http://www.w3.org/2003/05/soap-envelope", DEVICE="http://www.onvif.org/ver10/device/wsdl", MEDIA="http://www.onvif.org/ver10/media/wsdl", TT="http://www.onvif.org/ver10/schema";
+    static final String NS=" xmlns:s=\""+SOAP+"\" xmlns:tds=\""+DEVICE+"\" xmlns:trt=\""+MEDIA+"\" xmlns:tt=\""+TT+"\" xmlns:a=\"http://www.w3.org/2005/08/addressing\"";
+    static final String SCOPES="onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/Profile/Streaming onvif://www.onvif.org/name/Cep-WebCam onvif://www.onvif.org/hardware/Cep-WebCam";
+    static String esc(String s){return s==null?"":s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;");}
+    static Document parse(byte[] data)throws Exception{
+        if(data.length>65536)throw new IOException("XML length");
+        String xml=new String(data,StandardCharsets.UTF_8);
+        String upper=xml.toUpperCase(Locale.US);
+        if(upper.contains("<!DOCTYPE")||upper.contains("<!ENTITY")||xml.indexOf(0)>=0)throw new IOException("XML declarations rejected");
+        DocumentBuilderFactory f=DocumentBuilderFactory.newInstance();f.setNamespaceAware(true);f.setExpandEntityReferences(false);
+        try{f.setFeature("http://xml.org/sax/features/external-general-entities",false);}catch(Exception ignored){}
+        try{f.setFeature("http://xml.org/sax/features/external-parameter-entities",false);}catch(Exception ignored){}
+        try{f.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);}catch(Exception ignored){}
+        DocumentBuilder b=f.newDocumentBuilder();b.setEntityResolver((publicId,systemId)->new InputSource(new StringReader("")));
+        return b.parse(new ByteArrayInputStream(data));
+    }
+    static Element first(Element e,String local){
+        NodeList n=e.getElementsByTagNameNS("*",local);return n.getLength()==0?null:(Element)n.item(0);
+    }
+    static String value(Element e,String local){Element x=first(e,local);return x==null?"":x.getTextContent().trim();}
+    static Element operation(Document d)throws IOException{
+        NodeList bodies=d.getElementsByTagNameNS(SOAP,"Body");if(bodies.getLength()!=1)throw new IOException("SOAP body");
+        Node n=bodies.item(0).getFirstChild();while(n!=null&&!(n instanceof Element))n=n.getNextSibling();
+        if(n==null)throw new IOException("SOAP operation");return (Element)n;
+    }
+    final String device,media,rtsp,id,ip,iface;
+    final int prefix;
+    volatile int width=1280,height=720;
+    final LinkedHashMap<String,String> profiles=new LinkedHashMap<>();
+    OnvifSoap(String ip,int port,int rtspPort,String id,String iface,int prefix){
+        this.id=id;this.ip=ip;this.iface=iface;this.prefix=prefix;
+        device="http://"+ip+":"+port+"/onvif/device_service";
+        media="http://"+ip+":"+port+"/onvif/media_service";
+        rtsp="rtsp://"+ip+":"+rtspPort+"/live";
+        profiles.put("cep-profile","Cep WebCam");
+    }
+    static String envelope(String xml){return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope"+NS+"><s:Body>"+xml+"</s:Body></s:Envelope>";}
+    static String fault(String reason){return envelope("<s:Fault><s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason><s:Text xml:lang=\"en\">"+esc(reason)+"</s:Text></s:Reason></s:Fault>");}
+    private String resolution(){return "<tt:Width>"+width+"</tt:Width><tt:Height>"+height+"</tt:Height>";}
+    private String sourceConfig(){return "<tt:Name>Local Camera</tt:Name><tt:UseCount>1</tt:UseCount><tt:SourceToken>source0</tt:SourceToken><tt:Bounds x=\"0\" y=\"0\" width=\""+width+"\" height=\""+height+"\"/>";}
+    private String encoderConfig(){return "<tt:Name>JPEG</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>JPEG</tt:Encoding><tt:Resolution>"+resolution()+"</tt:Resolution><tt:Quality>78</tt:Quality><tt:RateControl><tt:FrameRateLimit>18</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>20000</tt:BitrateLimit></tt:RateControl><tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port><tt:TTL>0</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast><tt:SessionTimeout>PT60S</tt:SessionTimeout>";}
+    private String profile(String tag,String token,String name){return "<trt:"+tag+" token=\""+esc(token)+"\" fixed=\""+token.equals("cep-profile")+"\"><tt:Name>"+esc(name)+"</tt:Name><tt:VideoSourceConfiguration token=\"source-config\">"+sourceConfig()+"</tt:VideoSourceConfiguration><tt:VideoEncoderConfiguration token=\"encoder-config\">"+encoderConfig()+"</tt:VideoEncoderConfiguration></trt:"+tag+">";}
+    private String capabilities(){
+        return "<tds:Capabilities><tt:Device><tt:XAddr>"+device+"</tt:XAddr><tt:Network><tt:IPFilter>false</tt:IPFilter><tt:ZeroConfiguration>false</tt:ZeroConfiguration><tt:IPVersion6>false</tt:IPVersion6><tt:DynDNS>false</tt:DynDNS></tt:Network><tt:System><tt:DiscoveryResolve>true</tt:DiscoveryResolve><tt:DiscoveryBye>true</tt:DiscoveryBye><tt:RemoteDiscovery>false</tt:RemoteDiscovery><tt:SystemBackup>false</tt:SystemBackup><tt:SystemLogging>false</tt:SystemLogging><tt:FirmwareUpgrade>false</tt:FirmwareUpgrade><tt:SupportedVersions><tt:Major>2</tt:Major><tt:Minor>0</tt:Minor></tt:SupportedVersions></tt:System><tt:Security><tt:TLS1.1>false</tt:TLS1.1><tt:TLS1.2>false</tt:TLS1.2><tt:OnboardKeyGeneration>false</tt:OnboardKeyGeneration><tt:AccessPolicyConfig>false</tt:AccessPolicyConfig><tt:X.509Token>false</tt:X.509Token><tt:SAMLToken>false</tt:SAMLToken><tt:KerberosToken>false</tt:KerberosToken><tt:RELToken>false</tt:RELToken></tt:Security></tt:Device><tt:Media><tt:XAddr>"+media+"</tt:XAddr><tt:StreamingCapabilities><tt:RTPMulticast>false</tt:RTPMulticast><tt:RTP_TCP>false</tt:RTP_TCP><tt:RTP_RTSP_TCP>true</tt:RTP_RTSP_TCP></tt:StreamingCapabilities><tt:Extension><tt:ProfileCapabilities><tt:MaximumNumberOfProfiles>8</tt:MaximumNumberOfProfiles></tt:ProfileCapabilities></tt:Extension></tt:Media></tds:Capabilities>";
+    }
+    private String dateTime(){
+        Calendar c=Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        return "<tds:SystemDateAndTime><tt:DateTimeType>Manual</tt:DateTimeType><tt:DaylightSavings>false</tt:DaylightSavings><tt:TimeZone><tt:TZ>UTC0</tt:TZ></tt:TimeZone><tt:UTCDateTime><tt:Time><tt:Hour>"+c.get(Calendar.HOUR_OF_DAY)+"</tt:Hour><tt:Minute>"+c.get(Calendar.MINUTE)+"</tt:Minute><tt:Second>"+c.get(Calendar.SECOND)+"</tt:Second></tt:Time><tt:Date><tt:Year>"+c.get(Calendar.YEAR)+"</tt:Year><tt:Month>"+(c.get(Calendar.MONTH)+1)+"</tt:Month><tt:Day>"+c.get(Calendar.DAY_OF_MONTH)+"</tt:Day></tt:Date></tt:UTCDateTime></tds:SystemDateAndTime>";
+    }
+    synchronized String response(Element op)throws IOException{
+        String name=op.getLocalName(),ns=op.getNamespaceURI(),a="",p;
+        if(DEVICE.equals(ns)){
+            p="tds";
+            switch(name){
+                case "GetDeviceInformation":a="<tds:Manufacturer>Olgun</tds:Manufacturer><tds:Model>Cep WebCam</tds:Model><tds:FirmwareVersion>2.0</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
+                case "GetSystemDateAndTime":a=dateTime();break;
+                case "GetCapabilities":a=capabilities();break;
+                case "GetServices":
+                    a="<tds:Service><tds:Namespace>"+DEVICE+"</tds:Namespace><tds:XAddr>"+device+"</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>0</tt:Minor></tds:Version></tds:Service><tds:Service><tds:Namespace>"+MEDIA+"</tds:Namespace><tds:XAddr>"+media+"</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>0</tt:Minor></tds:Version></tds:Service>";break;
+                case "GetServiceCapabilities":a="<tds:Capabilities><tds:Network IPFilter=\"false\" ZeroConfiguration=\"false\" IPVersion6=\"false\" DynDNS=\"false\"/><tds:Security HTTPDigest=\"true\" UsernameToken=\"false\" TLS1.2=\"false\"/><tds:System DiscoveryResolve=\"true\" DiscoveryBye=\"true\" RemoteDiscovery=\"false\"/></tds:Capabilities>";break;
+                case "GetScopes":for(String scope:SCOPES.split(" "))a+="<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>"+scope+"</tt:ScopeItem></tds:Scopes>";break;
+                case "GetEndpointReference":a="<tds:GUID>urn:uuid:"+id+"</tds:GUID>";break;
+                case "GetHostname":a="<tds:HostnameInformation><tt:FromDHCP>false</tt:FromDHCP><tt:Name>Cep-WebCam</tt:Name></tds:HostnameInformation>";break;
+                case "GetDiscoveryMode":a="<tds:DiscoveryMode>Discoverable</tds:DiscoveryMode>";break;
+                case "GetNetworkInterfaces":a="<tds:NetworkInterfaces token=\"wifi\"><tt:Enabled>true</tt:Enabled><tt:Info><tt:Name>"+esc(iface)+"</tt:Name><tt:HwAddress>02:00:00:00:00:01</tt:HwAddress><tt:MTU>1500</tt:MTU></tt:Info><tt:IPv4><tt:Enabled>true</tt:Enabled><tt:Config><tt:Manual><tt:Address>"+ip+"</tt:Address><tt:PrefixLength>"+prefix+"</tt:PrefixLength></tt:Manual><tt:DHCP>false</tt:DHCP></tt:Config></tt:IPv4></tds:NetworkInterfaces>";break;
+                case "GetNetworkProtocols":a="<tds:NetworkProtocols><tt:Name>HTTP</tt:Name><tt:Enabled>true</tt:Enabled><tt:Port>"+device.substring(device.indexOf(':',7)+1,device.indexOf('/',7))+"</tt:Port></tds:NetworkProtocols><tds:NetworkProtocols><tt:Name>RTSP</tt:Name><tt:Enabled>true</tt:Enabled><tt:Port>"+rtsp.substring(rtsp.indexOf(':',7)+1,rtsp.indexOf('/',7))+"</tt:Port></tds:NetworkProtocols>";break;
+                case "GetNTP":a="<tds:NTPInformation><tt:FromDHCP>false</tt:FromDHCP></tds:NTPInformation>";break;
+                case "GetUsers":a="<tds:User><tt:Username>cep</tt:Username><tt:UserLevel>Administrator</tt:UserLevel></tds:User>";break;
+                default:throw new IOException("Unsupported device operation");
+            }
+        }else if(MEDIA.equals(ns)){
+            p="trt";String token=value(op,"ProfileToken");
+            switch(name){
+                case "GetServiceCapabilities":a="<trt:Capabilities><trt:ProfileCapabilities MaximumNumberOfProfiles=\"8\"/><trt:StreamingCapabilities RTPMulticast=\"false\" RTP_TCP=\"false\" RTP_RTSP_TCP=\"true\"/></trt:Capabilities>";break;
+                case "GetProfiles":for(Map.Entry<String,String> e:profiles.entrySet())a+=profile("Profiles",e.getKey(),e.getValue());break;
+                case "GetProfile":if(!profiles.containsKey(token))throw new IOException("Unknown profile");a=profile("Profile",token,profiles.get(token));break;
+                case "CreateProfile":
+                    if(profiles.size()>=8)throw new IOException("Maximum profiles");
+                    token=value(op,"Token");if(token.isEmpty())token="profile-"+UUID.randomUUID();
+                    if(!token.matches("[A-Za-z0-9._-]{1,80}")||profiles.containsKey(token))throw new IOException("Invalid profile");
+                    String title=value(op,"Name");if(title.length()>80)throw new IOException("Profile name");
+                    profiles.put(token,title);a=profile("Profile",token,title);break;
+                case "DeleteProfile":if(token.equals("cep-profile")||profiles.remove(token)==null)throw new IOException("Fixed/unknown profile");break;
+                case "GetVideoSources":a="<trt:VideoSources token=\"source0\"><tt:Framerate>18</tt:Framerate><tt:Resolution>"+resolution()+"</tt:Resolution></trt:VideoSources>";break;
+                case "GetVideoSourceConfigurations":case "GetCompatibleVideoSourceConfigurations":a="<trt:Configurations token=\"source-config\">"+sourceConfig()+"</trt:Configurations>";break;
+                case "GetVideoSourceConfiguration":a="<trt:Configuration token=\"source-config\">"+sourceConfig()+"</trt:Configuration>";break;
+                case "GetVideoEncoderConfigurations":case "GetCompatibleVideoEncoderConfigurations":a="<trt:Configurations token=\"encoder-config\">"+encoderConfig()+"</trt:Configurations>";break;
+                case "GetVideoEncoderConfiguration":a="<trt:Configuration token=\"encoder-config\">"+encoderConfig()+"</trt:Configuration>";break;
+                case "GetVideoEncoderConfigurationOptions":a="<trt:Options><tt:QualityRange><tt:Min>78</tt:Min><tt:Max>78</tt:Max></tt:QualityRange><tt:JPEG><tt:ResolutionsAvailable>"+resolution()+"</tt:ResolutionsAvailable><tt:FrameRateRange><tt:Min>18</tt:Min><tt:Max>18</tt:Max></tt:FrameRateRange><tt:EncodingIntervalRange><tt:Min>1</tt:Min><tt:Max>1</tt:Max></tt:EncodingIntervalRange></tt:JPEG></trt:Options>";break;
+                case "GetVideoSourceConfigurationOptions":a="<trt:Options><tt:BoundsRange><tt:XRange><tt:Min>0</tt:Min><tt:Max>0</tt:Max></tt:XRange><tt:YRange><tt:Min>0</tt:Min><tt:Max>0</tt:Max></tt:YRange><tt:WidthRange><tt:Min>"+width+"</tt:Min><tt:Max>"+width+"</tt:Max></tt:WidthRange><tt:HeightRange><tt:Min>"+height+"</tt:Min><tt:Max>"+height+"</tt:Max></tt:HeightRange></tt:BoundsRange><tt:VideoSourceTokensAvailable>source0</tt:VideoSourceTokensAvailable></trt:Options>";break;
+                case "AddVideoSourceConfiguration":if(!profiles.containsKey(token)||!"source-config".equals(value(op,"ConfigurationToken")))throw new IOException("Invalid source");break;
+                case "AddVideoEncoderConfiguration":if(!profiles.containsKey(token)||!"encoder-config".equals(value(op,"ConfigurationToken")))throw new IOException("Invalid encoder");break;
+                case "SetVideoSourceConfiguration":if(!"source0".equals(value(op,"SourceToken")))throw new IOException("Fixed source");break;
+                case "SetVideoEncoderConfiguration":
+                    if(!"JPEG".equals(value(op,"Encoding"))||!String.valueOf(width).equals(value(op,"Width"))||!String.valueOf(height).equals(value(op,"Height")))throw new IOException("Only the configured JPEG resolution is supported");break;
+                case "GetStreamUri":
+                    if(!profiles.containsKey(token))throw new IOException("Unknown profile");
+                    if("RTP-Multicast".equals(value(op,"Stream")))throw new IOException("Multicast video disabled");
+                    a="<trt:MediaUri><tt:Uri>"+rtsp+"</tt:Uri><tt:InvalidAfterConnect>false</tt:InvalidAfterConnect><tt:InvalidAfterReboot>false</tt:InvalidAfterReboot><tt:Timeout>PT0S</tt:Timeout></trt:MediaUri>";break;
+                case "GetAudioSources":case "GetAudioSourceConfigurations":case "GetAudioEncoderConfigurations":case "GetMetadataConfigurations":case "GetVideoAnalyticsConfigurations":break;
+                default:throw new IOException("Unsupported media operation");
+            }
+        }else throw new IOException("Unsupported namespace");
+        return envelope("<"+p+":"+name+"Response>"+a+"</"+p+":"+name+"Response>");
+    }
+}
