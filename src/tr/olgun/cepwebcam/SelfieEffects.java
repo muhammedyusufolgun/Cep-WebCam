@@ -59,6 +59,7 @@ final class SelfieEffects implements AutoCloseable {
     /** Returns false on failure, after replacing the entire frame with black. */
     boolean apply(byte[] frame){
         if(mode==BackgroundMask.NORMAL)return true;
+        if(mode==BackgroundMask.GRAY){BackgroundMask.grayscale(frame,w,h);return true;}
         if(broken){BackgroundMask.black(frame,w,h);return false;}
         try{
             if(model==null)init();

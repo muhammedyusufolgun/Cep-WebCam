@@ -30,6 +30,12 @@ public final class CoreTest {
    check(!usb.allows(ip("8.8.8.8"))&&!usb.allows(ip("100.64.1.9")),"public/carrier blocked");
    check(!usb.allows(ip("192.168.42.1"))&&!usb.allows(ip("192.168.42.0"))&&!usb.allows(ip("192.168.42.255")),"self/network/broadcast blocked");
    check(!usb.allows(ip("::1"))&&!usb.allows(ip("127.0.0.1")),"non-local blocked");
+   byte[] gray=src.clone();BackgroundMask.grayscale(gray,4,2);
+   check(Arrays.equals(Arrays.copyOf(gray,8),Arrays.copyOf(src,8)),"grayscale preserves luminance");
+   check((gray[8]&255)==128&&(gray[11]&255)==128,"grayscale neutral chroma");
+   check(UsbPolicy.systemOwnsCamera(true,true),"release camera to system before USB configuration");
+   check(!UsbPolicy.systemOwnsCamera(false,true),"disconnected function does not own camera");
+   check(!UsbPolicy.systemOwnsCamera(true,false),"ordinary USB connection permits local preview");
    check(UsbPolicy.nativeCamera(true,true,true),"configured UVC");
    check(!UsbPolicy.nativeCamera(true,false,true)&&!UsbPolicy.nativeCamera(false,true,true),"no false UVC ready");
    check(UsbPolicy.tetherReady(true,true,true,false,false,true),"offline RNDIS");

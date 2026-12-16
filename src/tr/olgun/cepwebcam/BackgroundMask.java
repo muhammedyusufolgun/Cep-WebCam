@@ -2,7 +2,8 @@ package tr.olgun.cepwebcam;
 import java.util.Arrays;
 /** Pure NV21 compositing. A conservative hard mask replaces everything outside the person. */
 final class BackgroundMask {
-    static final int NORMAL=0,PERSON=1,IMAGE=2;
+    static final int NORMAL=0,PERSON=1,IMAGE=2,GRAY=3;
+    static void grayscale(byte[] data,int w,int h){Arrays.fill(data,w*h,data.length,(byte)128);}
     static void black(byte[] data,int w,int h){
         Arrays.fill(data,0,w*h,(byte)16);Arrays.fill(data,w*h,data.length,(byte)128);
     }

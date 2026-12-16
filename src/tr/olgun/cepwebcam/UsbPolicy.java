@@ -5,6 +5,8 @@ import java.util.Locale;
 /** USB gadget status must be confirmed by Android, never inferred from charging or Wi-Fi. */
 final class UsbPolicy {
     static final String ACTION="android.hardware.usb.action.USB_STATE";
+    // Yield even while the selected system webcam function is negotiating USB.
+    static boolean systemOwnsCamera(boolean connected,boolean uvc){return connected&&uvc;}
     static boolean nativeCamera(boolean connected,boolean configured,boolean uvc){
         return connected&&configured&&uvc;
     }
