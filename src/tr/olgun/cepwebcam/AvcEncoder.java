@@ -12,7 +12,7 @@ final class AvcEncoder implements AutoCloseable {
     final Listener listener; final int w,h,fps,bitrate;
     MediaCodec codec;
     int color,lengthSize=4,heldInput=-1;
-    byte[] sps,pps;RtpAvc.Config config;
+    boolean avcc;byte[] sps,pps;RtpAvc.Config config;
     final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
     long lastPts=-1;
     AvcEncoder(int w,int h,int fps,Listener listener)throws IOException{
@@ -72,7 +72,7 @@ final class AvcEncoder implements AutoCloseable {
     private void readHeaders(byte[] data)throws IOException{
         if(data==null||data.length==0)return;
         if(data.length>=7&&data[0]==1&&(data[4]&0xfc)==0xfc&&(data[5]&0xe0)==0xe0){
-            lengthSize=(data[4]&3)+1;int pos=6,count=data[5]&31;
+            avcc=true;lengthSize=(data[4]&3)+1;int pos=6,count=data[5]&31;
             for(int i=0;i<count;i++){if(pos+2>data.length)throw new IOException("AVCC SPS");int len=RtpJpeg.u16(data,pos);pos+=2;if(len<1||pos+len>data.length)throw new IOException("AVCC SPS");sps=Arrays.copyOfRange(data,pos,pos+len);pos+=len;}
             if(pos>=data.length)throw new IOException("AVCC PPS");count=data[pos++]&255;
             for(int i=0;i<count;i++){if(pos+2>data.length)throw new IOException("AVCC PPS");int len=RtpJpeg.u16(data,pos);pos+=2;if(len<1||pos+len>data.length)throw new IOException("AVCC PPS");pps=Arrays.copyOfRange(data,pos,pos+len);pos+=len;}
@@ -93,7 +93,7 @@ final class AvcEncoder implements AutoCloseable {
                 if(info.size>0){
                     ByteBuffer src=codec.getOutputBuffer(index);if(src==null)continue;ByteBuffer b=src.duplicate();b.position(info.offset);b.limit(info.offset+info.size);byte[] data=bytes(b);
                     if((info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)!=0){readHeaders(data);continue;}
-                    List<byte[]> units=RtpAvc.split(data,lengthSize);
+                    List<byte[]> units=RtpAvc.split(data,lengthSize,avcc);
                     for(byte[] unit:units){int t=unit[0]&31;if(t==7)sps=unit;if(t==8)pps=unit;}notifyConfig();
                     RtpAvc frame=new RtpAvc(units,info.presentationTimeUs);
                     if(config!=null&&frame.hasVcl())listener.frame(frame.withParameterSets(config));

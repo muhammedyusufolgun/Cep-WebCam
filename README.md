@@ -1,4 +1,4 @@
-# Cep WebCam 2.3 — Windows yerleşik ağ kamerası
+# Cep WebCam 2.4 — Windows yerleşik ağ kamerası
 
 Android telefonu ev Wi-Fi ağı üzerinden Windows 11 bilgisayara yerel bir ONVIF ağ kamerası olarak sunar. **OBS, bilgisayar istemcisi, tarayıcı veya harici sunucu gerekmez.** Bu, ONVIF Profile S yönelimli H.264/MJPEG kamera uygulamasıdır; resmi ONVIF uyumluluk sertifikası yoktur ve gerçek Windows/Android eşleşmesi henüz fiziksel cihazda test edilmemiştir.
 
@@ -15,14 +15,14 @@ Windows, güvenlik nedeniyle yerleşik ayarlardan ilk eşleştirmeyi kullanıcı
 
 Uygulama ön planda açıldığında otomatik başlar; kapatıldığında veya ağ değiştiğinde durur. İstenirse yayın durdurulabilir. Mobil erişim noktası yalnızca elle seçilir; mobil operatör ağı üzerinden uzaktan erişim yoktur.
 
-## 2.3 görüntü akışı ve Windows önizleme
+## 2.4 — Windows profil ve bağlantı onarımı
 
-- Windows cihaz bilgisi: üretici MYO, model Cep-WebCam, cihaz dost adı MYO-Cep-WebCam. ONVIF keşif adı takma adı Telefon olarak ayrıldı; uygulama kendi metinlerinde parantez veya tekrarlanan cihaz adı kullanmaz. Windows kendi arayüzünde takma adı parantezli biçimde gösterebilir; uygulama Windows'un ad biçimlendirmesini doğrudan denetleyemez.
-- Varsayılan **H.264 (AVC Baseline)**; Android MediaCodec ile çevrimdışı kodlama, aynı filtrelenmiş kamera görüntüsü, RTP dinamik payload 96, SPS/PPS, IDR başlangıcı, FU-A parçalama ve RTCP SR+SDES. Donanım kodlayıcı açılamaz veya çalışmazsa MJPEG'e geçilir.
-- **Video biçimi** seçicisinde H.264 ve MJPEG yedek seçenekleri bulunur. Biçim değiştiğinde Windows'un eski medya profilini kaldırıp yeniden eklemesi gerekebilir.
-- RTSP bağlantısının DESCRIBE, SETUP ve PLAY aşamaları ile gerçekten gönderilen kare/paket sayısı telefon ekranında görünür. RTP UDP yalnızca onaylanmış bilgisayarın belirtilen portuna gönderilir.
-- Yerel test: FFmpeg ile üretilen H.264 Baseline video, gerçek yetkilendirilmiş RTSP/RTP UDP sunucusundan geçirilip 12 kare çözümlenir. MJPEG yedek yolu da 12 kare çözüm testi ile kontrol edilir. Bu, Android donanımı veya fiziksel Windows istemcisi testi değildir.
-- Windows'taki önceki bağlı kamerayı kaldırın, telefonda eşleşmeyi sıfırlayıp yeniden izin verin, H.264 seçiliyken tekrar ekleyin.
+- Cihaz adı **MYO-Cep-WebCam**; tek ad modu varsayılan olarak keşif takma adını göndermez. Windows'un parantez oluşturmasını uygulama doğrudan kontrol edemez. ONVIF standardı name scope öngördüğünden, keşif sorununda “Standart ONVIF ek adı (uyumluluk)” seçeneği açılabilir; bu seçenek Windows'ta parantezli ad gösterebilir.
+- Windows'a bir adet sabit MJPEG profili ve kodlayıcı etkinse ayrıca H.264 Baseline profili sunulur. Her ikisi farklı sabit RTSP URI'leri ve ayrı video encoder tokenları kullanır; Windows kendi profilini oluşturabilir. MJPEG her zaman hazır tutulur. Kodlayıcı başlayamazsa H.264 profili kaldırılır, MJPEG devam eder. Eski /live yolu geçiş için korunur.
+- Kimlik doğrulamalı anlık JPEG; RTP-Info zaman damgası işaretsiz 32 bit, SDP mutlak track URI, ONVIF encoder seçeneklerinde bitrate aralığı, doğru kaynak/encoder kullanım sayıları.
+- Bağlantı günlüğü yalnızca cihazda: ONVIF işlem adları, HTTP durum kodları, RTSP DESCRIBE/SETUP/PLAY, ilk video karesi, RTCP alıcı raporları. Görüntü, kullanıcı adı ve parola günlüğe yazılmaz. Bir önceki yayın oturumunun son 64 kayıt satırı cihazda tutulur.
+- İlk 2.4 açılışında yeni cihaz kimliği atanır ve eski Windows profil/izin kayıtları temizlenir. Telefon kullanıcı adı/parola korunur. Windows'taki eski kamera kaydını kaldırıp tekrar eklemek gerekir.
+- Yerel testlerde gerçek FFmpeg istemcisiyle iki ayrı kimlik doğrulamalı RTSP/RTP UDP profilinin video kareleri çözülür; RTCP geri bildirimi, şifresiz anlık görüntü engeli ve üçüncü taraf hedef engeli de test edilir. Fiziksel Windows/Android cihaz testi ve resmi ONVIF sertifikasyonu yapılmamıştır.
 
 ## 2.2 eşleştirme ve bağlantı düzeltmeleri
 

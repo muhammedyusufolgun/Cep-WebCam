@@ -33,7 +33,8 @@ public final class MainActivity extends Activity {
     boolean front=false,portrait=false,retiring=false,active=false,startingPermission=false,visible=false,autoArmed=true,showPassword;
     SharedPreferences credentials;
     String cameraId,cameraPassword,cameraUsername;
-    int effectMode=0,selectedHeight=720;boolean preferAvc=true;
+    int effectMode=0,selectedHeight=720;boolean preferAvc=true,standardName=false;
+    Switch nameMode;String lastDiagnostics="Henüz bağlantı günlüğü yok.";
     android.net.wifi.WifiManager.MulticastLock multicastLock;
     int extraRotation;
     volatile long generation;
@@ -51,10 +52,17 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         credentials=getSharedPreferences("local_camera",MODE_PRIVATE);
+        lastDiagnostics=credentials.getString("last_connection_log",lastDiagnostics);
         cameraId=credentials.getString("id",null);
         cameraPassword=LocalCredentials.read(credentials);
         cameraUsername=credentials.getString("camera_user","cep");if(!CredentialRules.validUser(cameraUsername))cameraUsername="cep";
         front=credentials.getBoolean("front_camera",false);portrait=credentials.getBoolean("portrait_output",false);
+        standardName=credentials.getBoolean("onvif_standard_name",false);
+        // Media profile IDs/URIs changed; never reuse cached Windows v2.3 profiles.
+        if(credentials.getInt("profile_revision",0)<24){
+            cameraId=UUID.randomUUID().toString();
+            credentials.edit().putString("id",cameraId).putInt("profile_revision",24).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
+        }
         preferAvc=credentials.getBoolean("prefer_avc",true);selectedHeight=credentials.getInt("output_height",720);if(selectedHeight!=480&&selectedHeight!=720&&selectedHeight!=1080)selectedHeight=720;
         effectMode=credentials.getInt("effect_mode",0);if(effectMode<0||effectMode>2)effectMode=0;
         if(cameraId==null){cameraId=UUID.randomUUID().toString();credentials.edit().putString("id",cameraId).apply();}
@@ -134,10 +142,21 @@ public final class MainActivity extends Activity {
         pairingStatus=text("Eşleşme durumu: bekleniyor",12,MUTED,false);add(connectCard,pairingStatus);space(connectCard,6);videoStatus=text("Video bağlantısı: bekleniyor",12,MUTED,false);add(connectCard,videoStatus);space(connectCard,6);
         resetPair=button("Eşleşmeyi sıfırla",false);
         resetPair.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Eşleşmeyi sıfırla").setMessage("Kayıtlı bilgisayar izni silinecek. Kullanıcı adı ve parola değişmeyecek. Windows kamerasını kaldırıp yeniden ekleyin.").setPositiveButton("Sıfırla",(d,w)->{
-            boolean restart=active;if(restart)stop("Önceki Windows eşleşmesi kaldırıldı.");credentials.edit().remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();showPassword=true;showCredentials();
+            boolean restart=active;if(restart)stop("Önceki Windows eşleşmesi kaldırıldı.");cameraId=UUID.randomUUID().toString();credentials.edit().putString("id",cameraId).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();showPassword=true;showCredentials();
             if(restart)beginWithPermission();
         }).setNegativeButton("Vazgeç",null).show());
-        add(connectCard,resetPair);add(root,connectCard);space(root,12);
+        add(connectCard,resetPair);space(connectCard,6);
+        Button traceButton=button("Bağlantı günlüğü",false);traceButton.setOnClickListener(v->showDiagnostics());add(connectCard,traceButton);space(connectCard,6);
+        nameMode=new Switch(this);nameMode.setText("Standart ONVIF ek adı (uyumluluk)");nameMode.setTextColor(INK);nameMode.setChecked(standardName);add(connectCard,nameMode);
+        add(connectCard,text("Kapalı: tek cihaz adı. Windows keşfi çalışmazsa standart ek adı açıp yeniden eşleştirin.",12,MUTED,false));
+        nameMode.setOnCheckedChangeListener((b,enabled)->{
+            if(standardName==enabled)return;standardName=enabled;
+            boolean restart=active;if(restart)stop("Keşif adı değişti.");
+            cameraId=UUID.randomUUID().toString();
+            credentials.edit().putBoolean("onvif_standard_name",enabled).putString("id",cameraId).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
+            if(restart)beginWithPermission();notifyUser("Windows eski kamera kaydını kaldırıp yeniden ekleyin.");
+        });
+        add(root,connectCard);space(root,12);
         LinearLayout settings=card();add(settings,text("Kamera ayarları",16,INK,true));space(settings,9);
         LinearLayout cameras=row();backButton=button("Arka kamera",true);frontButton=button("Ön kamera",false);
         backButton.setOnClickListener(v->selectCamera(false));frontButton.setOnClickListener(v->selectCamera(true));weighted(cameras,backButton);gap(cameras,8);weighted(cameras,frontButton);add(settings,cameras);space(settings,9);
@@ -148,7 +167,7 @@ public final class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> p){}
         });
         LinearLayout codecRow=row();codecRow.addView(text("Video biçimi",14,INK,true));codecMode=new Spinner(this);
-        codecMode.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"H.264 · önerilen","MJPEG · yedek"}));codecMode.setSelection(preferAvc?0:1);
+        codecMode.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"H.264 + MJPEG · önerilen","Yalnızca MJPEG"}));codecMode.setSelection(preferAvc?0:1);
         codecRow.addView(codecMode,new LinearLayout.LayoutParams(0,dp(48),1));add(settings,codecRow);
         codecMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onItemSelected(AdapterView<?> p,View v,int position,long id){boolean next=position==0;if(next!=preferAvc){preferAvc=next;credentials.edit().putBoolean("prefer_avc",next).apply();reconfigure();notifyUser("Video biçimi değişti. Windows kamerayı kaldırıp yeniden ekleyin.");}}
@@ -382,7 +401,7 @@ public final class MainActivity extends Activity {
                 public void clear(){credentials.edit().remove("trusted_scope").remove("trusted_peer").apply();}
                 public String profiles(){return credentials.getString("onvif_profiles","");}
                 public void profiles(String state){credentials.edit().putString("onvif_profiles",state).apply();}
-            },this::showPairRequest);
+            },this::showPairRequest,standardName);
         }catch(Exception e){releaseMulticast();notifyUser("Yerel kamera başlatılamadı: "+e.getClass().getSimpleName()+". Wi-Fi veya portları kontrol edin.");return;}
         boundNetwork=net;active=true;startTime=SystemClock.elapsedRealtime();lastPreview=0;lastFrameTime=0;frameWidth=0;frameHeight=0;frames=0;previousFrames=0;previousTime=startTime;
         reconfigure();showCredentials();controls();refresh();if(armAfterStart){armAfterStart=false;openPairWindow();}
@@ -414,7 +433,7 @@ public final class MainActivity extends Activity {
             public void effectWarning(){ui.post(()->{if(generation==token&&active){effectStatus.setText("Kişi ayrımı çalışmadı; güvenlik için görüntü siyah.");effectStatus.setTextColor(RED);}});}
             public void frame(byte[] jpg,int w,int h){
                 if(generation!=token)return;
-                if(!local.soap.avc)local.publish(jpg,w,h,token);long now=SystemClock.elapsedRealtime();
+                local.publish(jpg,w,h,token);long now=SystemClock.elapsedRealtime();
                 if(generation!=token)return;lastFrameTime=now;frameWidth=w;frameHeight=h;frames++;
                 if(now-lastPreview<(fullScreen?95:160))return;
                 lastPreview=now;
@@ -440,7 +459,7 @@ public final class MainActivity extends Activity {
     void stop(String reason){
         ++generation;active=false;
         retireEngine();
-        NativeCameraServer s=server;server=null;if(s!=null)s.close();releaseMulticast();
+        NativeCameraServer s=server;server=null;if(s!=null){lastDiagnostics=s.diagnostics();credentials.edit().putString("last_connection_log",lastDiagnostics).apply();s.close();}releaseMulticast();
         if(pendingPair!=null)pendingPair.finish(false);
         if(pairingDialog!=null)pairingDialog.dismiss();
         boundNetwork=null;clearPreview("Kamera kapalı");
@@ -470,6 +489,15 @@ public final class MainActivity extends Activity {
             }
         }else{status.setText("● HAZIR");status.setTextColor(MUTED);}
     }
+    void showDiagnostics(){
+        LinearLayout panel=col();panel.setPadding(dp(16),dp(8),dp(16),dp(8));
+        TextView explanation=text("Yalnızca işlem adları ve durum kodları; kullanıcı adı, parola ve görüntü kaydedilmez. İnternete gönderilmez.",12,MUTED,false);add(panel,explanation);
+        ScrollView sc=new ScrollView(this);TextView log=text(server==null?lastDiagnostics:server.diagnostics(),12,INK,false);log.setTextIsSelectable(true);log.setTypeface(Typeface.MONOSPACE);sc.addView(log);
+        panel.addView(sc,new LinearLayout.LayoutParams(-1,dp(320)));
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Yerel bağlantı günlüğü").setView(panel).setPositiveButton("Kapat",null).setNeutralButton("Yenile",null).create();
+        d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->{log.setText(server==null?lastDiagnostics:server.diagnostics());sc.post(()->sc.fullScroll(View.FOCUS_DOWN));}));d.show();
+        sc.post(()->sc.fullScroll(View.FOCUS_DOWN));
+    }
     void notifyUser(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
     void help(){
         new AlertDialog.Builder(this).setTitle("Windows 11 yerleşik ağ kamerası").setMessage(
@@ -477,7 +505,7 @@ public final class MainActivity extends Activity {
         "2. Telefonda Windows eşleştirmesine izin ver düğmesine basın. Windows Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara.\n"+
         "3. MYO-Cep-WebCam kamerasını seçin; kullanıcı adı ve parola telefon ekranında düzenlenebilir. İki dakika içinde doğru hesapla ilk yerel bilgisayar eşleşir.\n"+
         "4. Windows Kamera uygulamasında veya toplantı uygulamasının kamera listesinde MYO-Cep-WebCam kamerasını seçin.\n\n"+
-        "İlk Windows eşleştirmesi işletim sistemi gereği elle yapılır. Sonraki oturumlarda kayıtlı eşleşme ve parola korunur. Telefon uygulaması arka plana geçtiğinde yayın kapanır. Görüntüye çift dokunarak tam ekrana geçin veya geri dönün. Ön/arka, dikey/yatay ve çevrimdışı kişi ayrımı veya yerel arka plan resmi telefon üzerinden seçilir. Kamera üreticisi MYO olarak tanıtılır. Windows eski adı önbellekte tutarsa cihazı kaldırıp yeniden ekleyin. Windows 11 ONVIF uyumluluğu fiziksel cihazda doğrulanmalıdır.")
+        "İlk Windows eşleştirmesi işletim sistemi gereği elle yapılır. Sonraki oturumlarda kayıtlı eşleşme ve parola korunur. Telefon uygulaması arka plana geçtiğinde yayın kapanır. Görüntüye çift dokunarak tam ekrana geçin veya geri dönün. Ön/arka, dikey/yatay ve çevrimdışı kişi ayrımı veya yerel arka plan resmi telefon üzerinden seçilir. Kamera üreticisi MYO olarak tanıtılır. Tek ad modu varsayılan olarak ek keşif adını göndermez; Windows kendi ad biçimini belirleyebilir. Windows eski adı önbellekte tutarsa cihazı kaldırıp yeniden ekleyin. Bağlantı günlüğü yalnızca telefonda tutulur. Windows 11 ONVIF uyumluluğu fiziksel cihazda doğrulanmalıdır.")
         .setPositiveButton("Tamam",null).show();
     }
     @Override protected void onStart(){

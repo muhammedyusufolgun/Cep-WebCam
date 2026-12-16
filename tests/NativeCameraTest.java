@@ -104,7 +104,9 @@ public final class NativeCameraTest {
         check(auth.verify(d3,"POST","/onvif/media_service")&&auth.verify(d1,"POST","/onvif/media_service")&&!auth.verify(d1,"POST","/onvif/media_service"),"parallel digest counts accepted once out of order");
         DigestAuth restarted=new DigestAuth("cep",pw,true);check(restarted.stale(d1)&&restarted.challenge(true).contains("stale=true"),"refresh old Windows cached nonce");
         String discovery=NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","urn:uuid:request","123","http://192.168.1.2:8080/onvif/device_service",1,2);
-        Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(discovery.contains("NetworkVideoTransmitter")&&discovery.contains("urn:uuid:request")&&OnvifSoap.first(d.getDocumentElement(),"ProbeMatch")!=null,"WS-Discovery reply");
+        Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(!discovery.contains("/name/")&&!discovery.contains("Telefon")&&NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","id","123","http://192.168.1.2:8080/onvif/device_service",1,2,true).contains("/name/MYO-Cep-WebCam"),"single discovery name default, ONVIF name scope compatibility option");
+        check(NativeCameraServer.scopeMatches(OnvifSoap.SCOPES,"onvif://www.onvif.org/Profile")&&!NativeCameraServer.scopeMatches(OnvifSoap.SCOPES,"onvif://www.onvif.org/Profile/Stream"),"scope matching respects segment boundaries");
+        check(discovery.contains("NetworkVideoTransmitter")&&discovery.contains("urn:uuid:request")&&OnvifSoap.first(d.getDocumentElement(),"ProbeMatch")!=null,"WS-Discovery reply");
         try{OnvifSoap.parse("<!DOCTYPE x [<!ENTITY d SYSTEM 'http://example.com'>]><x>&d;</x>".getBytes(StandardCharsets.UTF_8));throw new AssertionError("external entity");}catch(IOException expected){}
         BufferedImage image=new BufferedImage(640,480,BufferedImage.TYPE_INT_RGB);
         for(int y=0;y<480;y++)for(int x=0;x<640;x++)image.setRGB(x,y,(x*19+y*123)&0xffffff);
@@ -133,12 +135,23 @@ public final class NativeCameraTest {
             String profiles=http(s,path,token,body,200);check(profiles.contains("cep-profile")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>")&&profiles.contains("<tt:Width>640</tt:Width>"),"authenticated profile");
             check(saved[0]!=null,"trusted device persists");
             expectAndKeepAlive(s);
+            String snapshotPath="/onvif/snapshot";
+            URL snapshotUrl=new URL(s.soap.snapshotUri);
+            HttpURLConnection snap=(HttpURLConnection)snapshotUrl.openConnection(Proxy.NO_PROXY);
+            snap.setConnectTimeout(3000);snap.setReadTimeout(3000);
+            check(snap.getResponseCode()==401,"unauthenticated snapshot blocked");String snapChallenge=snap.getHeaderField("WWW-Authenticate");snap.disconnect();
+            snap=(HttpURLConnection)snapshotUrl.openConnection(Proxy.NO_PROXY);snap.setConnectTimeout(3000);snap.setReadTimeout(3000);
+            snap.setRequestProperty("Authorization",digest(snapChallenge,"GET",snapshotPath,"MYO-test",pw,true));
+            check(snap.getResponseCode()==200&&"image/jpeg".equals(snap.getContentType()),"authenticated local snapshot");
+            try(InputStream imageBytes=snap.getInputStream()){check(Arrays.equals(data,imageBytes.readAllBytes()),"snapshot is original filtered JPEG");}snap.disconnect();
+            check(s.diagnostics().contains("Snapshot 401")&&s.diagnostics().contains("Snapshot 200")&&!s.diagnostics().contains(pw)&&!s.diagnostics().contains("MYO-test"),"credential-free local diagnostics");
+
             check(http(s,"/onvif/device_service",null,soap(OnvifSoap.DEVICE,"GetServiceCapabilities",""),200).contains("HttpDigest=\"true\" UsernameToken=\"true\""),"ONVIF correctly advertises both authentication methods");
             String created=call(s,path,"CreateProfile","<x:Name>Windows Camera</x:Name><x:Token>win-profile</x:Token>");
             check(!created.contains("VideoEncoderConfiguration")&&created.contains("win-profile"),"new profile initially empty");
             call(s,path,"AddVideoSourceConfiguration","<x:ProfileToken>win-profile</x:ProfileToken><x:ConfigurationToken>source-config</x:ConfigurationToken>");
             call(s,path,"AddVideoEncoderConfiguration","<x:ProfileToken>win-profile</x:ProfileToken><x:ConfigurationToken>encoder-config</x:ConfigurationToken>");
-            check(call(s,path,"GetStreamUri","<x:ProfileToken>win-profile</x:ProfileToken>").contains(s.soap.rtsp),"Windows configured stream URI");
+            check(call(s,path,"GetStreamUri","<x:ProfileToken>win-profile</x:ProfileToken>").contains(s.soap.jpegUri),"Windows configured stream URI");
             OnvifSoap restored=new OnvifSoap("127.0.0.1",8080,8554,"id","test",24,"MYO-test",new OnvifSoap.ProfileStore(){public String load(){return catalog[0];}public void save(String state){catalog[0]=state;}});
             check(restored.response(OnvifSoap.operation(OnvifSoap.parse(soap(OnvifSoap.MEDIA,"GetProfile","<x:ProfileToken>win-profile</x:ProfileToken>").getBytes(StandardCharsets.UTF_8)))).contains("VideoEncoderConfiguration"),"profile survives application restart");
             // Explicit two-minute pairing grant. Wrong password cannot consume it; valid WS token pairs instantly.
@@ -176,8 +189,14 @@ public final class NativeCameraTest {
                     r=rtsp(sock,in,"SETUP",uri+"/trackID=0","Transport: RTP/AVP;unicast;destination=8.8.8.8;client_port="+rtp.getLocalPort()+"-"+rtcp.getLocalPort()+"\r\n",3);check(r.status.contains("461"),"third-party RTP destination blocked");
                     r=rtsp(sock,in,"SETUP",uri+"/trackID=0","Transport: RTP/AVP;unicast;client_port="+rtp.getLocalPort()+"-"+rtcp.getLocalPort()+"\r\n",4);check(r.status.contains("200"),"RTP UDP setup");
                     String sess=r.headers.get("session").split(";")[0];
-                    r=rtsp(sock,in,"PLAY",uri,"Session: "+sess+"\r\n",5);check(r.status.contains("200"),"RTP play");
+                    int receiverPort=Integer.parseInt(r.headers.get("transport").split("server_port=")[1].split(";")[0].split("-")[1]);
+                    r=rtsp(sock,in,"PLAY",uri,"Session: "+sess+"\r\n",5);check(r.status.contains("200")&&r.headers.get("rtp-info").matches(".*rtptime=[0-9]+"),"RTP play / unsigned timestamp");
                     rtp.setSoTimeout(3000);DatagramPacket pkt=new DatagramPacket(new byte[1500],1500);rtp.receive(pkt);check((pkt.getData()[1]&127)==26,"actual JPEG RTP on UDP");
+                    byte[] rr=new byte[32];rr[0]=(byte)0x81;rr[1]=(byte)201;RtpJpeg.put16(rr,2,7);
+                    System.arraycopy(pkt.getData(),8,rr,8,4);
+                    rtcp.send(new DatagramPacket(rr,rr.length,s.net.address,receiverPort));
+                    long until=System.nanoTime()+2_000_000_000L;while(s.receiverReports.get()==0&&System.nanoTime()<until)Thread.sleep(20);
+                    check(s.receiverReports.get()>0,"RTCP report received from authenticated client");
                     r=rtsp(sock,in,"TEARDOWN",uri,"Session: "+sess+"\r\n",6);check(r.status.contains("200"),"teardown");
                 }
             }

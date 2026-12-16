@@ -26,7 +26,19 @@ final class RtpAvc {
     }
     private static int startCode(byte[] b,int p){if(p+3<=b.length&&b[p]==0&&b[p+1]==0&&b[p+2]==1)return 3;if(p+4<=b.length&&b[p]==0&&b[p+1]==0&&b[p+2]==0&&b[p+3]==1)return 4;return 0;}
     static List<byte[]> split(byte[] data,int lengthSize)throws IOException{
+        return split(data,lengthSize,false);
+    }
+    static List<byte[]> split(byte[] data,int lengthSize,boolean avcc)throws IOException{
         List<byte[]> out=new ArrayList<>();if(data.length==0)return out;
+        if(avcc&&lengthSize>=1&&lengthSize<=4){
+            int pos=0;boolean valid=true;
+            while(pos<data.length){
+                if(pos+lengthSize>data.length){valid=false;break;}long n=0;for(int i=0;i<lengthSize;i++)n=(n<<8)|(data[pos++]&255);
+                if(n<1||n>data.length-pos||(data[pos]&128)!=0||(data[pos]&31)==0||(data[pos]&31)>23){valid=false;break;}
+                out.add(Arrays.copyOfRange(data,pos,pos+(int)n));pos+=(int)n;
+            }
+            if(valid&&pos==data.length)return out;out.clear();
+        }
         int first=-1,sc=0;
         for(int i=0;i<Math.min(4,data.length);i++){if((sc=startCode(data,i))>0){first=i;break;}if(data[i]!=0)break;}
         if(first>=0){
