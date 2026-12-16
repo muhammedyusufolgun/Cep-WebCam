@@ -2,6 +2,7 @@ package tr.olgun.cepwebcam;
 
 import java.net.*;
 import java.util.Objects;
+import java.util.List;
 
 /** An IPv4 address/prefix on the selected local Wi-Fi or phone hotspot.
  * No public, cellular, VPN, multicast or wildcard binding is permitted.
@@ -11,10 +12,14 @@ final class LocalNetwork {
     final int prefix;
     final String interfaceName;
     final boolean hotspot;
+    final long networkId;
     LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean hotspot) {
+        this(address,prefix,interfaceName,hotspot,0);
+    }
+    LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean hotspot,long networkId) {
         if(!isPrivate(address)||prefix<8||prefix>30||interfaceName==null||interfaceName.isEmpty())
             throw new IllegalArgumentException("A private IPv4 Wi-Fi subnet is required");
-        this.address=address;this.prefix=prefix;this.interfaceName=interfaceName;this.hotspot=hotspot;
+        this.address=address;this.prefix=prefix;this.interfaceName=interfaceName;this.hotspot=hotspot;this.networkId=networkId;
     }
     static boolean isPrivate(InetAddress a){
         if(!(a instanceof Inet4Address))return false;
@@ -30,11 +35,17 @@ final class LocalNetwork {
         long net=numeric(address)&mask,p=numeric(peer);
         return (p&mask)==net&&p!=net&&p!=(net|(~mask&0xffffffffL));
     }
-    String label(){return hotspot?"Mobil erişim noktası":"Wi-Fi";}
+    // Never fall back to hotspot or another transport without a deliberate mode change.
+    static LocalNetwork select(List<LocalNetwork> wifi,List<LocalNetwork> hotspot,boolean hotspotSelected,LocalNetwork existing){
+        List<LocalNetwork> candidates=hotspotSelected?hotspot:wifi;
+        if(existing!=null&&candidates.contains(existing))return existing;
+        return candidates.isEmpty()?null:candidates.get(0);
+    }
+    String label(){return hotspot?"Mobil erişim noktası":"Ev Wi-Fi";}
     @Override public boolean equals(Object other){
         if(!(other instanceof LocalNetwork))return false;
         LocalNetwork n=(LocalNetwork)other;
-        return address.equals(n.address)&&prefix==n.prefix&&interfaceName.equals(n.interfaceName)&&hotspot==n.hotspot;
+        return address.equals(n.address)&&prefix==n.prefix&&interfaceName.equals(n.interfaceName)&&hotspot==n.hotspot&&networkId==n.networkId;
     }
-    @Override public int hashCode(){return Objects.hash(address,prefix,interfaceName,hotspot);}
+    @Override public int hashCode(){return Objects.hash(address,prefix,interfaceName,hotspot,networkId);}
 }

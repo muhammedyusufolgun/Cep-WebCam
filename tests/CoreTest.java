@@ -54,6 +54,13 @@ public final class CoreTest {
    check(!home.allows(ip("::1"))&&!home.allows(ip("127.0.0.1")),"non-local blocked");
    LocalNetwork hotspot=new LocalNetwork(ip("172.20.10.1"),28,"ap0",true);
    check(hotspot.allows(ip("172.20.10.2"))&&!hotspot.allows(ip("172.20.10.17")),"private hotspot subnet");
+   check(LocalNetwork.select(java.util.List.of(home),java.util.List.of(hotspot),false,null)==home,"home Wi-Fi by default");
+   check(LocalNetwork.select(java.util.List.of(),java.util.List.of(hotspot),false,null)==null,"no hotspot fallback");
+   check(LocalNetwork.select(java.util.List.of(home),java.util.List.of(hotspot),true,null)==hotspot,"explicit hotspot only");
+   check(LocalNetwork.select(java.util.List.of(home),java.util.List.of(),true,null)==null,"no Wi-Fi fallback in hotspot mode");
+   LocalNetwork switched=new LocalNetwork(ip("192.168.1.20"),24,"wlan0",false,55);
+   check(!home.equals(switched),"new Wi-Fi network handle stops existing session even with identical IP");
+
    try{new LocalNetwork(ip("100.64.0.4"),24,"rmnet0",false);throw new AssertionError("carrier bind permitted");}
    catch(IllegalArgumentException expected){}
    AtomicBoolean permit=new AtomicBoolean(false);
@@ -92,6 +99,6 @@ public final class CoreTest {
      for(int i=0;i<9;i++)codeStatus(s,wrong,401);
      codeStatus(s,wrong,429);codeStatus(s,s.code(),429);
    } finally{s.close();}
-   System.out.println("PASS: private LAN/hotspot subnet, public/CGNAT/broadcast denial, Host/Origin, pairing denial/approval, session pinning, POST code, YUV rotation/mirror, MJPEG, snapshot, rate limit, shutdown.");
+   System.out.println("PASS: home Wi-Fi priority, explicit hotspot, no automatic fallback, private LAN/hotspot subnet, public/CGNAT/broadcast denial, Host/Origin, pairing denial/approval, session pinning, POST code, YUV rotation/mirror, MJPEG, snapshot, rate limit, shutdown.");
  }
 }

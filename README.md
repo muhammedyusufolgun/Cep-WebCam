@@ -1,12 +1,12 @@
-# Cep WebCam 1.1 — Yerel Ağ
+# Cep WebCam 1.2 — Ev Wi-Fi Öncelikli
 
 Android telefonu Wi-Fi veya mobil erişim noktası üzerinden kablosuz bilgisayar kamerası olarak kullanın.
 
 ## Bağlantı
 
-**Wi-Fi:** Telefon ve bilgisayar aynı güvenilir özel yerel ağa bağlanır. Uygulamada Wi-Fi veya Otomatik yerel ağ seçilir.
+**Wi-Fi:** Telefon ve bilgisayar aynı güvenilir özel yerel ağa bağlanır. Uygulama açıldığında **Ev Wi-Fi (varsayılan)** seçilidir ve yalnızca Wi-Fi kullanılır. Ev ağının internet erişimi olmasa da aynı özel IPv4 alt ağında bağlantı kurulabilir. Wi-Fi kesilirse yayın durur; mobil erişim noktasına veya operatör ağına otomatik geçiş yapılmaz.
 
-**Mobil erişim noktası:** Telefonun Android ayarlarından parola korumalı mobil erişim noktası (hotspot) açılır; bilgisayar bu Wi-Fi ağına bağlanır. Uygulamada Mobil erişim noktası seçilir. Telefonun mobil verisi açık olabilir ancak kamera verisi yerel Wi-Fi bağlantısından geçer; internet bağlantısı gerekmez. Cihazın erişim noktası arayüzü uygulama tarafından görülemiyorsa yayın güvenli biçimde başlatılmaz.
+**Mobil erişim noktası:** Telefonun Android ayarlarından parola korumalı mobil erişim noktası (hotspot) açılır; bilgisayar bu Wi-Fi ağına bağlanır. Uygulamada Mobil erişim noktası elle seçilir. Telefonun mobil verisi açık olabilir ancak kamera verisi yerel Wi-Fi bağlantısından geçer; internet bağlantısı gerekmez. Cihazın erişim noktası arayüzü uygulama tarafından görülemiyorsa yayın güvenli biçimde başlatılmaz.
 
 Yayını başlatın, bilgisayarda kısa yerel IP adresini açın, sekiz haneli bağlantı kodunu girin ve telefonda bilgisayarın IP adresini doğrulayıp bağlantıya izin verin. Bir oturumda yalnızca onaylanan IP adresi bağlanabilir.
 

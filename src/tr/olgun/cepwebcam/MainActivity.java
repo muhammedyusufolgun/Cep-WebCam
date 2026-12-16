@@ -91,16 +91,17 @@ public final class MainActivity extends Activity {
         start=button("Yayını başlat",true);start.setMinHeight(dp(54));start.setTextSize(17);start.setOnClickListener(v->{if(active)stop("Yayın durduruldu.");else beginWithPermission();});add(root,start);space(root,14);
         LinearLayout connectCard=card();add(connectCard,text("Bilgisayar bağlantısı",16,INK,true));space(connectCard,6);
         networkMode=new Spinner(this);
-        ArrayAdapter<String> modes=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Otomatik yerel ağ","Wi-Fi","Mobil erişim noktası"});
+        ArrayAdapter<String> modes=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Ev Wi-Fi (varsayılan)","Mobil erişim noktası"});
         networkMode.setAdapter(modes);
+        networkMode.setSelection(0);
         add(connectCard,networkMode);
         networkMode.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
             public void onItemSelected(AdapterView<?> p,View v,int position,long id){if(!active)refresh();}
             public void onNothingSelected(AdapterView<?> p){}
         });
-        connection=text("Yerel ağ kontrol ediliyor…",13,MUTED,false);add(connectCard,connection);space(connectCard,9);
+        connection=text("Ev Wi-Fi ağı kontrol ediliyor…",13,MUTED,false);add(connectCard,connection);space(connectCard,9);
         address=text("Yayın başlayınca adres burada görünecek.",13,INK,true);address.setTextIsSelectable(false);address.setPadding(dp(11),dp(12),dp(11),dp(12));address.setBackground(bg(0xfff1f5f9,0,8));add(connectCard,address);space(connectCard,9);
-        add(connectCard,text("Adres ve kodu bilgisayara elle girin. Telefonda bağlantıya izin verin.",12,MUTED,false));
+        add(connectCard,text("Bilgisayarı aynı ev Wi-Fi ağına bağlayın. Adresi ve kodu elle girip telefonda onaylayın.",12,MUTED,false));
         add(root,connectCard);space(root,12);
         LinearLayout settings=card();add(settings,text("Kamera ayarları",16,INK,true));space(settings,9);
         LinearLayout cameras=row();backButton=button("Arka kamera",true);frontButton=button("Ön kamera",false);
@@ -111,9 +112,9 @@ public final class MainActivity extends Activity {
         rotateButton=button("Döndür 90°",false);rotateButton.setOnClickListener(v->{extraRotation=(extraRotation+90)%360;if(engine!=null)engine.extraRotation=extraRotation;rotateButton.setText("Döndür "+extraRotation+"°");});weighted(opts,rotateButton);add(settings,opts);
         space(settings,5);settingsHint=text("Kamera ve çözünürlüğü yayın kapalıyken değiştirebilirsiniz.",12,MUTED,false);add(settings,settingsHint);add(root,settings);space(root,12);
         LinearLayout guide=card();add(guide,text("Nasıl kullanılır?",16,INK,true));space(guide,6);
-        add(guide,text("1. Aynı güvenilir Wi-Fi ağına bağlanın veya telefonun mobil erişim noktasını açıp bilgisayarı bu ağa bağlayın.\n2. Yayını başlatın, ekrandaki kısa adresi bilgisayarın tarayıcısına yazın ve bağlantı kodunu girip telefonda onaylayın.\n3. Toplantı uygulamalarında kamera olarak kullanmak için OBS sanal kamerayı yapılandırın.",13,INK,false));
+        add(guide,text("1. Telefonu ve bilgisayarı aynı güvenilir ev Wi-Fi ağına bağlayın. İnternet gerekmez. Wi-Fi yoksa Mobil erişim noktası seçeneğini elle seçebilirsiniz.\n2. Yayını başlatın, ekrandaki kısa adresi bilgisayarın tarayıcısına yazın ve bağlantı kodunu girip telefonda onaylayın.\n3. Toplantı uygulamalarında kamera olarak kullanmak için OBS sanal kamerayı yapılandırın.",13,INK,false));
         space(guide,9);helpButton=button("OBS kurulum adımları",false);helpButton.setOnClickListener(v->help());add(guide,helpButton);
-        space(guide,9);add(guide,text("Sadece seçili özel yerel ağdaki onaylanan bilgisayar bağlanabilir. Bulut ve dış sunucu kullanılmaz. Yerel HTTP şifrelenmez; kişisel, parola korumalı erişim noktası kullanın.",12,MUTED,false));add(root,guide);
+        space(guide,9);add(guide,text("Sadece seçili özel yerel ağdaki onaylanan bilgisayar bağlanabilir. Bulut ve dış sunucu kullanılmaz. Yerel HTTP şifrelenmez; parola korumalı güvenilir ev Wi-Fi veya erişim noktası kullanın.",12,MUTED,false));add(root,guide);
         space(root,13);footer=text("Muhammed Yusuf OLGUN",12,MUTED,false);footer.setGravity(Gravity.CENTER);add(root,footer);
         controls();
     }
@@ -136,11 +137,14 @@ public final class MainActivity extends Activity {
         name=name.toLowerCase(Locale.US);
         return name.startsWith("wlan")||name.startsWith("ap")||name.startsWith("swlan")||name.startsWith("wifi")||name.startsWith("softap");
     }
+    boolean hotspotSelected(){return networkMode!=null&&networkMode.getSelectedItemPosition()==1;}
     LocalNetwork findLocal(){
+        boolean hotspotMode=hotspotSelected();
         ArrayList<LocalNetwork> wifi=new ArrayList<>(),hotspot=new ArrayList<>();
         HashSet<String> clientInterfaces=new HashSet<>(),blockedInterfaces=new HashSet<>();
         try{
             ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+            Network activeNetwork=cm.getActiveNetwork();
             for(Network n:cm.getAllNetworks()){
                 NetworkCapabilities nc=cm.getNetworkCapabilities(n);
                 LinkProperties lp=cm.getLinkProperties(n);
@@ -151,10 +155,14 @@ public final class MainActivity extends Activity {
                 }
                 clientInterfaces.add(name);
                 for(LinkAddress la:lp.getLinkAddresses()){
-                    try{wifi.add(new LocalNetwork(la.getAddress(),la.getPrefixLength(),name,false));}catch(IllegalArgumentException ignored){}
+                    try{
+                        LocalNetwork candidate=new LocalNetwork(la.getAddress(),la.getPrefixLength(),name,false,n.getNetworkHandle());
+                        if(n.equals(activeNetwork))wifi.add(0,candidate);else wifi.add(candidate);
+                    }catch(IllegalArgumentException ignored){}
                 }
             }
         }catch(Exception ignored){}
+        if(!hotspotMode)return LocalNetwork.select(wifi,hotspot,false,active?boundNetwork:null);
         // Hotspot is a local Wi-Fi interface (not the mobile-data WAN interface).
         // Only known Wi-Fi interface names and actual private prefix/address pairs are accepted.
         try{
@@ -170,12 +178,8 @@ public final class MainActivity extends Activity {
         Comparator<LocalNetwork> order=(x,y)->{
             int c=x.interfaceName.compareTo(y.interfaceName);return c!=0?c:x.address.getHostAddress().compareTo(y.address.getHostAddress());
         };
-        Collections.sort(wifi,order);Collections.sort(hotspot,order);
-        int mode=networkMode==null?0:networkMode.getSelectedItemPosition();
-        if(mode==1)return wifi.isEmpty()?null:wifi.get(0);
-        if(mode==2)return hotspot.isEmpty()?null:hotspot.get(0);
-        if(!wifi.isEmpty())return wifi.get(0);
-        return hotspot.isEmpty()?null:hotspot.get(0);
+        Collections.sort(hotspot,order);
+        return LocalNetwork.select(wifi,hotspot,true,active?boundNetwork:null);
     }
     void showPairRequest(StreamServer.PairRequest request){
         ui.post(()->{
@@ -203,7 +207,7 @@ public final class MainActivity extends Activity {
     }
     void begin(){
         if(active||isFinishing())return;
-        LocalNetwork net=findLocal();if(net==null){notifyUser("Özel Wi-Fi veya mobil erişim noktası bulunamadı. Seçili bağlantı modunu kontrol edin.");return;}
+        LocalNetwork net=findLocal();if(net==null){notifyUser(hotspotSelected()?"Mobil erişim noktası bulunamadı. Android ayarlarından açın.":"Ev Wi-Fi ağı bulunamadı. Telefonu ve bilgisayarı aynı ağa bağlayın.");return;}
         try{server=new StreamServer(net,this::showPairRequest);}catch(Exception e){notifyUser("Yerel yayın başlatılamadı: "+e.getClass().getSimpleName());return;}
         boundNetwork=net;active=true;startTime=SystemClock.elapsedRealtime();lastPreview=0;lastFrameTime=0;frameWidth=0;frameHeight=0;frames=0;previousFrames=0;previousTime=startTime;
         long token=++generation;
@@ -253,7 +257,7 @@ public final class MainActivity extends Activity {
         LocalNetwork net=findLocal();
         if(active&&(!Objects.equals(net,boundNetwork))){stop("Yerel ağ değişti. Yayın güvenlik için kapatıldı.");return;}
         String approved=server==null?null:server.approvedAddress();
-        connection.setText(net==null?"● Özel yerel ağ bulunamadı":"● "+net.label()+" · "+net.address.getHostAddress()+(active?(approved==null?"\nBilgisayar onayı bekleniyor":"\nOnaylanan bilgisayar: "+approved):""));
+        connection.setText(net==null?(hotspotSelected()?"● Mobil erişim noktası bulunamadı":"● Ev Wi-Fi ağına bağlanın"):"● "+net.label()+" · "+net.address.getHostAddress()+(active?(approved==null?"\nBilgisayar onayı bekleniyor":"\nOnaylanan bilgisayar: "+approved):""));
         connection.setTextColor(net==null?MUTED:GREEN);
         if(active){
             long now=SystemClock.elapsedRealtime();
