@@ -18,9 +18,9 @@ public final class MainActivity extends Activity {
     final int BG=0xfff8fafc,WHITE=0xffffffff,INK=0xff0f172a,MUTED=0xff64748b,BLUE=0xff0284c7,LINE=0xffe2e8f0,DARK=0xff0b1220,GREEN=0xff15803d,RED=0xffb91c1c;
     Handler ui=new Handler(Looper.getMainLooper());
     LinearLayout root;
-    TextView status, connection, address, info, previewHint, footer, settingsHint, effectStatus, pairingStatus;
+    TextView status, connection, address, info, previewHint, footer, settingsHint, effectStatus, pairingStatus, videoStatus;
     Button start,frontButton,backButton,rotateButton,helpButton,resetPair,armPair,revealPassword,editLogin,portraitButton,landscapeButton,normalEffect,personEffect,imageEffect,chooseImage;
-    Spinner quality,networkMode;
+    Spinner quality,networkMode,codecMode;
     AlertDialog pairingDialog;
     PairRequest pendingPair;
     Switch mirror;
@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     boolean front=false,portrait=false,retiring=false,active=false,startingPermission=false,visible=false,autoArmed=true,showPassword;
     SharedPreferences credentials;
     String cameraId,cameraPassword,cameraUsername;
-    int effectMode=0,selectedHeight=720;
+    int effectMode=0,selectedHeight=720;boolean preferAvc=true;
     android.net.wifi.WifiManager.MulticastLock multicastLock;
     int extraRotation;
     volatile long generation;
@@ -55,7 +55,7 @@ public final class MainActivity extends Activity {
         cameraPassword=LocalCredentials.read(credentials);
         cameraUsername=credentials.getString("camera_user","cep");if(!CredentialRules.validUser(cameraUsername))cameraUsername="cep";
         front=credentials.getBoolean("front_camera",false);portrait=credentials.getBoolean("portrait_output",false);
-        selectedHeight=credentials.getInt("output_height",720);if(selectedHeight!=480&&selectedHeight!=720&&selectedHeight!=1080)selectedHeight=720;
+        preferAvc=credentials.getBoolean("prefer_avc",true);selectedHeight=credentials.getInt("output_height",720);if(selectedHeight!=480&&selectedHeight!=720&&selectedHeight!=1080)selectedHeight=720;
         effectMode=credentials.getInt("effect_mode",0);if(effectMode<0||effectMode>2)effectMode=0;
         if(cameraId==null){cameraId=UUID.randomUUID().toString();credentials.edit().putString("id",cameraId).apply();}
         if(cameraPassword==null)renewPassword();
@@ -124,14 +124,14 @@ public final class MainActivity extends Activity {
         });
         connection=text("Ev Wi-Fi ağı kontrol ediliyor…",13,MUTED,false);add(connectCard,connection);space(connectCard,9);
         address=text("",13,INK,true);address.setTextIsSelectable(false);address.setPadding(dp(11),dp(12),dp(11),dp(12));address.setBackground(bg(0xfff1f5f9,0,8));add(connectCard,address);space(connectCard,9);
-        add(connectCard,text("Windows 11: Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara. Önce aşağıdaki eşleştirme iznini açın, MYO (Cep-WebCam) kamerasını seçip yukarıdaki kullanıcı adı ve parolayı girin.",12,MUTED,false));
+        add(connectCard,text("Windows 11: Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara. Önce aşağıdaki eşleştirme iznini açın, MYO-Cep-WebCam kamerasını seçip yukarıdaki kullanıcı adı ve parolayı girin.",12,MUTED,false));
         space(connectCard,8);
         revealPassword=button("Parolayı göster / gizle",false);
         revealPassword.setOnClickListener(v->{showPassword=!showPassword;showCredentials();});
         add(connectCard,revealPassword);space(connectCard,6);
         editLogin=button("Kullanıcı adı / parola düzenle",false);editLogin.setOnClickListener(v->editCredentials());add(connectCard,editLogin);space(connectCard,6);
         armPair=button("Windows eşleştirmesine izin ver",true);armPair.setOnClickListener(v->requestPairing());add(connectCard,armPair);space(connectCard,6);
-        pairingStatus=text("Eşleşme durumu: bekleniyor",12,MUTED,false);add(connectCard,pairingStatus);space(connectCard,6);
+        pairingStatus=text("Eşleşme durumu: bekleniyor",12,MUTED,false);add(connectCard,pairingStatus);space(connectCard,6);videoStatus=text("Video bağlantısı: bekleniyor",12,MUTED,false);add(connectCard,videoStatus);space(connectCard,6);
         resetPair=button("Eşleşmeyi sıfırla",false);
         resetPair.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Eşleşmeyi sıfırla").setMessage("Kayıtlı bilgisayar izni silinecek. Kullanıcı adı ve parola değişmeyecek. Windows kamerasını kaldırıp yeniden ekleyin.").setPositiveButton("Sıfırla",(d,w)->{
             boolean restart=active;if(restart)stop("Önceki Windows eşleşmesi kaldırıldı.");credentials.edit().remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();showPassword=true;showCredentials();
@@ -147,6 +147,13 @@ public final class MainActivity extends Activity {
             public void onItemSelected(AdapterView<?> p,View v,int position,long id){int h=new int[]{480,720,1080}[position];if(h!=selectedHeight){selectedHeight=h;credentials.edit().putInt("output_height",h).apply();reconfigure();}}
             public void onNothingSelected(AdapterView<?> p){}
         });
+        LinearLayout codecRow=row();codecRow.addView(text("Video biçimi",14,INK,true));codecMode=new Spinner(this);
+        codecMode.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"H.264 · önerilen","MJPEG · yedek"}));codecMode.setSelection(preferAvc?0:1);
+        codecRow.addView(codecMode,new LinearLayout.LayoutParams(0,dp(48),1));add(settings,codecRow);
+        codecMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> p,View v,int position,long id){boolean next=position==0;if(next!=preferAvc){preferAvc=next;credentials.edit().putBoolean("prefer_avc",next).apply();reconfigure();notifyUser("Video biçimi değişti. Windows kamerayı kaldırıp yeniden ekleyin.");}}
+            public void onNothingSelected(AdapterView<?> p){}
+        });
         LinearLayout direction=row();portraitButton=button("Dikey",portrait);landscapeButton=button("Yatay",!portrait);
         portraitButton.setOnClickListener(v->selectOrientation(true));landscapeButton.setOnClickListener(v->selectOrientation(false));weighted(direction,portraitButton);gap(direction,8);weighted(direction,landscapeButton);add(settings,direction);space(settings,7);
         LinearLayout opts=row();mirror=new Switch(this);mirror.setText("Ayna");mirror.setChecked(front);mirror.setTextColor(INK);mirror.setOnCheckedChangeListener((b,c)->{CaptureEngine e=engine;if(e!=null)e.mirror=c;});weighted(opts,mirror);gap(opts,12);
@@ -159,7 +166,7 @@ public final class MainActivity extends Activity {
         normalEffect.setOnClickListener(v->setEffect(BackgroundMask.NORMAL));personEffect.setOnClickListener(v->setEffect(BackgroundMask.PERSON));imageEffect.setOnClickListener(v->{if(backgroundFile().isFile())setEffect(BackgroundMask.IMAGE);else pickImage();});chooseImage.setOnClickListener(v->pickImage());
         space(effects,6);effectStatus=text("",12,MUTED,false);add(effects,effectStatus);space(effects,4);add(effects,text("Kişi ayrımı telefonda çevrimdışı yapılır. Yapay zekâ maskesi kusursuz değildir; hassas ortamda fiziksel arka plan kullanın.",12,MUTED,false));add(root,effects);space(root,12);updateEffectUI();
         LinearLayout guide=card();add(guide,text("Nasıl kullanılır?",16,INK,true));space(guide,6);
-        add(guide,text("1. Telefonu ve Windows 11 bilgisayarı aynı WPA2/WPA3 ev Wi-Fi ağına bağlayın. İnternet gerekmez.\n2. Cep WebCam açıkken yayın otomatik hazırlanır. Telefonda Windows eşleştirmesine izin ver düğmesini açın. Sonra Windows Kamera ayarlarında Kamera ara seçeneğini kullanın.\n3. Sonraki kullanımlarda Windows Kamera veya toplantı uygulamasında MYO (Cep-WebCam) kamerasını seçin.",13,INK,false));
+        add(guide,text("1. Telefonu ve Windows 11 bilgisayarı aynı WPA2/WPA3 ev Wi-Fi ağına bağlayın. İnternet gerekmez.\n2. Cep WebCam açıkken yayın otomatik hazırlanır. Telefonda Windows eşleştirmesine izin ver düğmesini açın. Sonra Windows Kamera ayarlarında Kamera ara seçeneğini kullanın.\n3. Sonraki kullanımlarda Windows Kamera veya toplantı uygulamasında MYO-Cep-WebCam kamerasını seçin.",13,INK,false));
         space(guide,9);helpButton=button("Windows bağlantı adımları",false);helpButton.setOnClickListener(v->help());add(guide,helpButton);
         space(guide,9);add(guide,text("Sadece seçili özel yerel ağdaki onaylanan bilgisayar bağlanabilir. Bulut ve dış sunucu kullanılmaz. Windows ONVIF görüntüsü uçtan uca şifrelenmez; yalnızca parola korumalı güvenilir yerel ağda kullanın.",12,MUTED,false));add(root,guide);
         space(root,13);footer=text("Muhammed Yusuf OLGUN",12,MUTED,false);footer.setGravity(Gravity.CENTER);add(root,footer);
@@ -325,7 +332,7 @@ public final class MainActivity extends Activity {
         if(!LocalCredentials.write(credentials,cameraPassword))notifyUser("Güvenli parola deposu kullanılamadı; parola yalnızca bu oturum için geçerli.");
     }
     void showCredentials(){
-        if(address!=null)address.setText("Windows kamerası: MYO (Cep-WebCam)\nKullanıcı: "+cameraUsername+"\nParola: "+(showPassword?cameraPassword:"••••••••••••••••")+(boundNetwork==null?"":"\nYerel IP: "+boundNetwork.address.getHostAddress()));
+        if(address!=null)address.setText("Windows kamerası: MYO-Cep-WebCam\nKullanıcı: "+cameraUsername+"\nParola: "+(showPassword?cameraPassword:"••••••••••••••••")+(boundNetwork==null?"":"\nYerel IP: "+boundNetwork.address.getHostAddress()));
     }
     void editCredentials(){
         LinearLayout fields=col();fields.setPadding(dp(20),dp(12),dp(20),0);
@@ -391,19 +398,23 @@ public final class MainActivity extends Activity {
     void reconfigure(){
         if(!active)return;
         long token=++generation;int longSide=Nv21.longSide(selectedHeight);
-        server.setCaptureEpoch(token,portrait?selectedHeight:longSide,portrait?longSide:selectedHeight);
+        server.setCaptureEpoch(token,portrait?selectedHeight:longSide,portrait?longSide:selectedHeight);server.setCodec(token,preferAvc);
         startTime=SystemClock.elapsedRealtime();lastPreview=0;lastFrameTime=0;frameWidth=0;frameHeight=0;frames=0;previousFrames=0;previousTime=startTime;
         clearPreview("Kamera hazırlanıyor…");info.setText("Kamera ayarları uygulanıyor…");updateEffectUI();retireEngine();
     }
     void startCapture(){
         if(!active||retiring||engine!=null)return;
         final long token=generation;final NativeCameraServer local=server;
-        engine=new CaptureEngine(this,front,selectedHeight,mirror.isChecked(),degrees(),portrait,effectMode,backgroundFile(),new CaptureEngine.Listener(){
+        engine=new CaptureEngine(this,front,selectedHeight,mirror.isChecked(),degrees(),portrait,effectMode,backgroundFile(),preferAvc,new CaptureEngine.Listener(){
+            public void codec(boolean avc){if(generation==token)local.setCodec(token,avc);}
+            public void avcConfig(RtpAvc.Config config){if(generation==token)local.publishAvcConfig(config,token);}
+            public void avcFrame(RtpAvc frame){if(generation==token)local.publishAvc(frame,token);}
+            public boolean keyFrameRequested(){return generation==token&&local.takeKeyRequest();}
             public void ready(int w,int h){ui.post(()->{if(generation==token&&active)info.setText("Kamera açıldı · görüntü hazırlanıyor");});}
             public void effectWarning(){ui.post(()->{if(generation==token&&active){effectStatus.setText("Kişi ayrımı çalışmadı; güvenlik için görüntü siyah.");effectStatus.setTextColor(RED);}});}
             public void frame(byte[] jpg,int w,int h){
                 if(generation!=token)return;
-                local.publish(jpg,w,h,token);long now=SystemClock.elapsedRealtime();
+                if(!local.soap.avc)local.publish(jpg,w,h,token);long now=SystemClock.elapsedRealtime();
                 if(generation!=token)return;lastFrameTime=now;frameWidth=w;frameHeight=h;frames++;
                 if(now-lastPreview<(fullScreen?95:160))return;
                 lastPreview=now;
@@ -445,6 +456,7 @@ public final class MainActivity extends Activity {
         connection.setTextColor(net==null?MUTED:GREEN);
         int seconds=server==null?0:server.pairingSeconds();
         if(pairingStatus!=null){pairingStatus.setText(server==null?"Eşleşme durumu: yayın kapalı":(seconds>0?"Eşleştirme izni açık: "+seconds+" sn\n":"")+server.detail);pairingStatus.setTextColor(seconds>0||approved!=null?GREEN:MUTED);}
+        if(videoStatus!=null)videoStatus.setText(server==null?"Video bağlantısı: yayın kapalı":server.videoStatus());
         if(armPair!=null)armPair.setText(seconds>0?"Eşleştirme açık · "+seconds+" sn":"Windows eşleştirmesine izin ver");
         if(active){
             long now=SystemClock.elapsedRealtime();
@@ -463,8 +475,8 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Windows 11 yerleşik ağ kamerası").setMessage(
         "1. Telefon ve bilgisayarı aynı ev ağına bağlayın.\n"+
         "2. Telefonda Windows eşleştirmesine izin ver düğmesine basın. Windows Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara.\n"+
-        "3. MYO (Cep-WebCam) kamerasını seçin; kullanıcı adı ve parola telefon ekranında düzenlenebilir. İki dakika içinde doğru hesapla ilk yerel bilgisayar eşleşir.\n"+
-        "4. Windows Kamera uygulamasında veya toplantı uygulamasının kamera listesinde MYO (Cep-WebCam) kamerasını seçin.\n\n"+
+        "3. MYO-Cep-WebCam kamerasını seçin; kullanıcı adı ve parola telefon ekranında düzenlenebilir. İki dakika içinde doğru hesapla ilk yerel bilgisayar eşleşir.\n"+
+        "4. Windows Kamera uygulamasında veya toplantı uygulamasının kamera listesinde MYO-Cep-WebCam kamerasını seçin.\n\n"+
         "İlk Windows eşleştirmesi işletim sistemi gereği elle yapılır. Sonraki oturumlarda kayıtlı eşleşme ve parola korunur. Telefon uygulaması arka plana geçtiğinde yayın kapanır. Görüntüye çift dokunarak tam ekrana geçin veya geri dönün. Ön/arka, dikey/yatay ve çevrimdışı kişi ayrımı veya yerel arka plan resmi telefon üzerinden seçilir. Kamera üreticisi MYO olarak tanıtılır. Windows eski adı önbellekte tutarsa cihazı kaldırıp yeniden ekleyin. Windows 11 ONVIF uyumluluğu fiziksel cihazda doğrulanmalıdır.")
         .setPositiveButton("Tamam",null).show();
     }

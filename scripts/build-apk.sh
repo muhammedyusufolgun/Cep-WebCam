@@ -64,11 +64,16 @@ java -jar "$BT/lib/apksigner.jar" sign --ks "$BUILD/signing.p12" --ks-pass env:S
 java -jar "$BT/lib/apksigner.jar" verify --verbose --print-certs "$BUILD/Cep-WebCam.apk"
 "$BT/zipalign" -c 4 "$BUILD/Cep-WebCam.apk"
 if [[ -n "${ECJ_JAR:-}" ]]; then
-  java -jar "$ECJ_JAR" -21 -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,CredentialRules,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java
+  java -jar "$ECJ_JAR" -21 -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,CredentialRules,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,RtpAvc,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java tests/AvcStreamTest.java
 else
-  javac -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,CredentialRules,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java
+  javac -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,CredentialRules,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,RtpAvc,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java tests/AvcStreamTest.java
 fi
 java -cp "$BUILD/test" tr.olgun.cepwebcam.CoreTest
 java -Djava.awt.headless=true -cp "$BUILD/test" tr.olgun.cepwebcam.NativeCameraTest
+if command -v ffmpeg >/dev/null 2>&1; then
+  java -Djava.awt.headless=true -cp "$BUILD/test" tr.olgun.cepwebcam.AvcStreamTest "$BUILD/avctest"
+else
+  echo "FFmpeg unavailable — decoder integration test skipped."
+fi
 sha256sum "$BUILD/Cep-WebCam.apk" > "$BUILD/Cep-WebCam.apk.sha256"
 rm -f "$BUILD/signing.p12"

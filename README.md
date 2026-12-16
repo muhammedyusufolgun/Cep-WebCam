@@ -1,19 +1,28 @@
-# Cep WebCam 2.2 — Windows yerleşik ağ kamerası
+# Cep WebCam 2.3 — Windows yerleşik ağ kamerası
 
-Android telefonu ev Wi-Fi ağı üzerinden Windows 11 bilgisayara yerel bir ONVIF ağ kamerası olarak sunar. **OBS, bilgisayar istemcisi, tarayıcı veya harici sunucu gerekmez.** Bu, ONVIF Profile S yönelimli bir JPEG kamera uygulamasıdır; resmi ONVIF uyumluluk sertifikası yoktur ve gerçek Windows/Android eşleşmesi henüz fiziksel cihazda test edilmemiştir.
+Android telefonu ev Wi-Fi ağı üzerinden Windows 11 bilgisayara yerel bir ONVIF ağ kamerası olarak sunar. **OBS, bilgisayar istemcisi, tarayıcı veya harici sunucu gerekmez.** Bu, ONVIF Profile S yönelimli H.264/MJPEG kamera uygulamasıdır; resmi ONVIF uyumluluk sertifikası yoktur ve gerçek Windows/Android eşleşmesi henüz fiziksel cihazda test edilmemiştir.
 
 ## İlk bağlantı (Windows 11)
 
 1. Telefonu ve bilgisayarı aynı WPA2/WPA3 korumalı ev Wi-Fi ağına bağlayın.
 2. Cep WebCam'i açın ve kamera iznini verin; uygulama açıkken kamera otomatik hazırlanır.
-3. Telefonda **Windows eşleştirmesine izin ver** düğmesine basın. Ardından iki dakika içinde bilgisayarda **Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara** bölümünden **MYO (Cep-WebCam)** kamerasını bulun.
+3. Telefonda **Windows eşleştirmesine izin ver** düğmesine basın. Ardından iki dakika içinde bilgisayarda **Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara** bölümünden **MYO-Cep-WebCam** kamerasını bulun.
 4. Varsayılan kullanıcı adı **cep**, parola telefonda üretilir. **Kullanıcı adı / parola düzenle** düğmesiyle kendi hesabınızı belirleyin.
 5. İki dakikalık izin süresinde yalnız doğru hesapla ilk yerel bilgisayar eşleşir; telefon ekranında onaylanan IP ve işlem durumu görünür. İzin süresi dışında gelen doğru hesap için telefon onayı gerekir.
-6. Windows Kamera veya ilgili kamera uygulamasında MYO (Cep-WebCam) kamerasını seçin.
+6. Windows Kamera veya ilgili kamera uygulamasında MYO-Cep-WebCam kamerasını seçin.
 
 Windows, güvenlik nedeniyle yerleşik ayarlardan ilk eşleştirmeyi kullanıcıya bırakır. Sonraki kullanımda kamera kimliği, parola (Android Keystore ile şifreli) ve aynı özel ağdaki onaylı IP korunur. Windows'ta kamera kaydı ve DHCP adresleri değişmezse tekrar eşleştirme gerekmemesi amaçlanmıştır. IP/ağ değişirse telefon onayı veya Windows'ta yeniden ekleme gerekebilir. Windows'un kamera ekleme işlemi veya herhangi bir bilgisayar uygulamasını uzaktan otomatik başlatma yapılmaz.
 
 Uygulama ön planda açıldığında otomatik başlar; kapatıldığında veya ağ değiştiğinde durur. İstenirse yayın durdurulabilir. Mobil erişim noktası yalnızca elle seçilir; mobil operatör ağı üzerinden uzaktan erişim yoktur.
+
+## 2.3 görüntü akışı ve Windows önizleme
+
+- Windows cihaz bilgisi: üretici MYO, model Cep-WebCam, cihaz dost adı MYO-Cep-WebCam. ONVIF keşif adı takma adı Telefon olarak ayrıldı; uygulama kendi metinlerinde parantez veya tekrarlanan cihaz adı kullanmaz. Windows kendi arayüzünde takma adı parantezli biçimde gösterebilir; uygulama Windows'un ad biçimlendirmesini doğrudan denetleyemez.
+- Varsayılan **H.264 (AVC Baseline)**; Android MediaCodec ile çevrimdışı kodlama, aynı filtrelenmiş kamera görüntüsü, RTP dinamik payload 96, SPS/PPS, IDR başlangıcı, FU-A parçalama ve RTCP SR+SDES. Donanım kodlayıcı açılamaz veya çalışmazsa MJPEG'e geçilir.
+- **Video biçimi** seçicisinde H.264 ve MJPEG yedek seçenekleri bulunur. Biçim değiştiğinde Windows'un eski medya profilini kaldırıp yeniden eklemesi gerekebilir.
+- RTSP bağlantısının DESCRIBE, SETUP ve PLAY aşamaları ile gerçekten gönderilen kare/paket sayısı telefon ekranında görünür. RTP UDP yalnızca onaylanmış bilgisayarın belirtilen portuna gönderilir.
+- Yerel test: FFmpeg ile üretilen H.264 Baseline video, gerçek yetkilendirilmiş RTSP/RTP UDP sunucusundan geçirilip 12 kare çözümlenir. MJPEG yedek yolu da 12 kare çözüm testi ile kontrol edilir. Bu, Android donanımı veya fiziksel Windows istemcisi testi değildir.
+- Windows'taki önceki bağlı kamerayı kaldırın, telefonda eşleşmeyi sıfırlayıp yeniden izin verin, H.264 seçiliyken tekrar ekleyin.
 
 ## 2.2 eşleştirme ve bağlantı düzeltmeleri
 
@@ -27,7 +36,7 @@ Uygulama ön planda açıldığında otomatik başlar; kapatıldığında veya a
 
 ## Kamera ve görüntü ayarları (2.2)
 
-- Windows ONVIF cihaz üreticisi **MYO**, model **Cep-WebCam**, WS-Discovery/WS-Transfer cihaz tanıtımı **MYO (Cep-WebCam)**. Windows önceki UNKNOWN adını önbellekten gösterebilir; eski kamerayı kaldırıp tekrar ekleyin.
+- Windows ONVIF cihaz üreticisi **MYO**, model **Cep-WebCam**, WS-Transfer cihaz tanıtımı **MYO-Cep-WebCam**. Windows önceki UNKNOWN adını önbellekten gösterebilir; eski kamerayı kaldırıp tekrar ekleyin.
 - Kullanıcı adı (3–32 ASCII harf/rakam, nokta, tire veya alt çizgi) ve parola (12–64 yazdırılabilir ASCII karakter; harf ve rakam içermeli) uygulamadan düzenlenebilir. Hesap değişince önceki bilgisayar izni iptal edilir. Windows'ta yeni hesapla tekrar eşleştirin.
 - Ön ve arka kamera yayın açıkken seçilebilir; eski Camera2 oturumu kapatılıp yeni sensör açılır.
 - **Dikey / Yatay** gerçek yayın boyutunu değiştirir; 480p, 720p ve 1080p seçenekleri, ayna ve 90° döndürme vardır. Görüntü en-boy oranını koruyarak ortadan kırpılır. Yön veya çözünürlük değişince Windows kamera akışını yeniden açmak gerekebilir.

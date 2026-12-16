@@ -121,7 +121,7 @@ public final class NativeCameraTest {
             check(http(s,"/onvif/device_service",null,soap(OnvifSoap.DEVICE,"GetDeviceInformation",""),200).contains("<tds:Manufacturer>MYO</tds:Manufacturer>"),"device info MYO");
             String wsd="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\"><s:Header><a:Action>"+OnvifSoap.TRANSFER_OLD+"/Get</a:Action><a:MessageID>urn:uuid:test</a:MessageID></s:Header><s:Body/></s:Envelope>";
             String meta=http(s,"/onvif/device_service",null,wsd,200);
-            check(meta.contains("MYO (Cep-WebCam)")&&meta.contains("urn:uuid:test")&&!meta.contains(pw),"WSD device metadata");
+            check(meta.contains("MYO-Cep-WebCam")&&meta.contains("urn:uuid:test")&&!meta.contains(pw),"WSD device metadata");
             String challenge=http(s,path,null,body,401);
             check(http(s,path,digest(challenge,"POST",path,"MYO-test",pw,true),body,403).contains("Approve"),"phone denied");
             permit.set(true);
