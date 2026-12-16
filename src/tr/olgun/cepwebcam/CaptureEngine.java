@@ -23,11 +23,16 @@ final class CaptureEngine {
         void frame(byte[] jpg,int width,int height);
         void error(String message);
         void effectWarning();
+        void codec(boolean avc);
+        void avcConfig(RtpAvc.Config config);
+        void avcFrame(RtpAvc frame);
+        boolean keyFrameRequested();
     }
     final CameraManager manager;
     final boolean front;
     final int wantedHeight,outputWidth,outputHeight;
     final SelfieEffects effects;
+    AvcEncoder avc;final boolean preferAvc;long avcStarted;boolean avcReady;
     boolean effectWarning;
     Runnable closeDone;boolean cleaned,cleanupStarted,deviceClosed;
     byte[] sized;
@@ -45,10 +50,10 @@ final class CaptureEngine {
     byte[] nv21,rotated;
     final ByteArrayOutputStream jpeg=new ByteArrayOutputStream(256000);
     long lastFrame;
-    CaptureEngine(Context context,boolean front,int wantedHeight,boolean mirror,int rotation,boolean portrait,int effect,java.io.File imageFile,Listener listener) {
-        this.manager=(CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
+    CaptureEngine(Context context,boolean front,int wantedHeight,boolean mirror,int rotation,boolean portrait,int effect,java.io.File imageFile,boolean preferAvc,boolean compatibility,Listener listener) {
+        this.preferAvc=preferAvc;this.manager=(CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
         this.front=front;this.wantedHeight=wantedHeight;this.mirror=mirror;
-        int longSide=Nv21.longSide(wantedHeight);outputWidth=portrait?wantedHeight:longSide;outputHeight=portrait?longSide:wantedHeight;
+        int longSide=compatibility?640:Nv21.longSide(wantedHeight);outputWidth=portrait?wantedHeight:longSide;outputHeight=portrait?longSide:wantedHeight;
         effects=new SelfieEffects(context,effect,imageFile,outputWidth,outputHeight);
         this.displayDegrees=rotation;this.listener=listener;this.quality=wantedHeight>=1080?82:78;
     }
@@ -56,6 +61,13 @@ final class CaptureEngine {
     @SuppressLint("MissingPermission")
     private void open(){
         if(closed)return;
+        if(preferAvc)try{
+            avc=new AvcEncoder(outputWidth,outputHeight,15,new AvcEncoder.Listener(){
+                public void config(RtpAvc.Config config){listener.avcConfig(config);}
+                public void frame(RtpAvc frame){avcReady=true;listener.avcFrame(frame);}
+            });listener.codec(true);
+        }catch(Exception e){avc=null;listener.codec(false);}
+        else listener.codec(false);
         try{
             String chosen=null;
             int desired=front?CameraCharacteristics.LENS_FACING_FRONT:CameraCharacteristics.LENS_FACING_BACK;
@@ -146,6 +158,13 @@ final class CaptureEngine {
             if(ow!=outputWidth||oh!=outputHeight)sized=data;
             if(!effects.apply(data)&&!effectWarning){effectWarning=true;listener.effectWarning();}
             if(closed)return;
+            if(avc!=null){
+                if(avcStarted==0)avcStarted=now;
+                try{
+                    avc.offer(data,SystemClock.elapsedRealtimeNanos()/1000,listener.keyFrameRequested());
+                    if(!avcReady&&now-avcStarted>5000)throw new IllegalStateException("AVC produced no frame");
+                }catch(Exception e){avc.close();avc=null;listener.codec(false);}
+            }
             jpeg.reset();
             if(new YuvImage(data,ImageFormat.NV21,outputWidth,outputHeight,null).compressToJpeg(new Rect(0,0,outputWidth,outputHeight),quality,jpeg)){
                 listener.frame(jpeg.toByteArray(),outputWidth,outputHeight);
@@ -177,7 +196,7 @@ final class CaptureEngine {
     }
     private void cleanup(){
         if(cleanupStarted)return;cleanupStarted=true;
-        effects.close();
+        if(avc!=null){avc.close();avc=null;}effects.close();
         try{if(session!=null)session.close();}catch(Exception ignored){}
         try{if(camera!=null)camera.close();}catch(Exception ignored){}
         try{if(reader!=null)reader.close();}catch(Exception ignored){}
@@ -191,3 +210,4 @@ final class CaptureEngine {
         worker.quitSafely();if(closeDone!=null)closeDone.run();
     }
 }
+

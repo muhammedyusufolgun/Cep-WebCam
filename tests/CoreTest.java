@@ -1,14 +1,21 @@
 package tr.olgun.cepwebcam;
+import java.net.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class CoreTest {
  static void check(boolean state,String msg){if(!state)throw new AssertionError(msg);}
+ static InetAddress ip(String value)throws Exception{return InetAddress.getByName(value);}
  public static void main(String[] args)throws Exception{
    byte[] src={0,1,2,3,4,5,6,7, 10,11,12,13};
    check(Arrays.equals(Nv21.transform(src,4,2,90,false,null),new byte[]{4,0,5,1,6,2,7,3,10,11,12,13}),"90");
    check(Arrays.equals(Nv21.transform(src,4,2,180,false,null),new byte[]{7,6,5,4,3,2,1,0,12,13,10,11}),"180");
    check(Arrays.equals(Nv21.transform(src,4,2,270,false,null),new byte[]{3,7,2,6,1,5,0,4,12,13,10,11}),"270");
    check(Arrays.equals(Nv21.transform(src,4,2,0,true,null),new byte[]{3,2,1,0,7,6,5,4,12,13,10,11}),"mirror");
+   check(CredentialRules.validUser("MYO.user")&&!CredentialRules.validUser("bad:user"),"local custom username validation");
+   check(CredentialRules.validPassword("MySecret123!")&&!CredentialRules.validPassword("123456789012")&&!CredentialRules.validPassword("short"),"password validation");
    check(Arrays.equals(Nv21.resizeCrop(src,4,2,2,2,null),new byte[]{0,1,4,5,10,11}),"even centered NV21 crop");
    byte[] maskImage=src.clone();
    BackgroundMask.apply(maskImage,4,2,new float[]{1,0,1,0},2,2,null);
@@ -17,35 +24,36 @@ public final class CoreTest {
    BackgroundMask.apply(maskImage,4,2,new float[]{1,0,1,0},2,2,replacement);
    check(maskImage[0]==0&&maskImage[2]==55&&maskImage[10]==55,"custom background");
    BackgroundMask.apply(maskImage,4,2,null,2,2,replacement);check(maskImage[0]==16&&maskImage[8]==(byte)128,"failed mask black");
+   LocalNetwork usb=LocalNetwork.usb(ip("192.168.42.1"),24,"rndis0");
+   check(usb.allows(ip("192.168.42.2")),"same USB subnet");
+   check(!usb.allows(ip("192.168.43.2")),"different subnet");
+   check(!usb.allows(ip("8.8.8.8"))&&!usb.allows(ip("100.64.1.9")),"public/carrier blocked");
+   check(!usb.allows(ip("192.168.42.1"))&&!usb.allows(ip("192.168.42.0"))&&!usb.allows(ip("192.168.42.255")),"self/network/broadcast blocked");
+   check(!usb.allows(ip("::1"))&&!usb.allows(ip("127.0.0.1")),"non-local blocked");
    byte[] gray=src.clone();BackgroundMask.grayscale(gray,4,2);
    check(Arrays.equals(Arrays.copyOf(gray,8),Arrays.copyOf(src,8)),"grayscale preserves luminance");
    check((gray[8]&255)==128&&(gray[11]&255)==128,"grayscale neutral chroma");
-   UsbPolicy.State none=UsbPolicy.State.DETACHED,setup=UsbPolicy.State.SETUP_REQUIRED,ready=UsbPolicy.State.READY,unknown=UsbPolicy.State.UNKNOWN,starting=UsbPolicy.State.NEGOTIATING;
-   check(UsbPolicy.classify(false,false,false,false)==unknown,"unreported state not falsely ready");
-   check(UsbPolicy.classify(true,false,true,true)==none,"unplugged even with stored webcam function");
-   check(UsbPolicy.classify(true,true,true,false)==setup,"file transfer/data connection is not a camera");
-   check(UsbPolicy.classify(true,true,false,false)==setup,"unconfigured connection is not a camera");
-   check(UsbPolicy.classify(true,true,false,true)==starting,"UVC negotiation not ready");
-   check(UsbPolicy.classify(true,true,true,true)==ready,"confirmed USB webcam function");
-   for(UsbPolicy.State state:new UsbPolicy.State[]{setup,starting,ready}){
-       check(UsbPolicy.attached(state),"attachment releases camera");
-       check(!UsbPolicy.previewAllowed(state)&&!UsbPolicy.previewAutoStart(state),"no camera competition");
+   check(UsbPolicy.systemOwnsCamera(true,true),"release camera to system before USB configuration");
+   check(!UsbPolicy.systemOwnsCamera(false,true),"disconnected function does not own camera");
+   check(!UsbPolicy.systemOwnsCamera(true,false),"ordinary USB connection permits local preview");
+   check(UsbPolicy.nativeCamera(true,true,true),"configured UVC");
+   check(!UsbPolicy.nativeCamera(true,false,true)&&!UsbPolicy.nativeCamera(false,true,true),"no false UVC ready");
+   check(UsbPolicy.tetherReady(true,true,true,false,false,true),"offline RNDIS");
+   check(UsbPolicy.tetherReady(true,true,false,true,false,true),"offline NCM");
+   check(!UsbPolicy.tetherReady(true,true,true,false,false,false),"online tether refused");
+   check(!UsbPolicy.tetherReady(false,true,true,false,false,true),"disconnect refused");
+   check(!UsbPolicy.tetherReady(true,false,true,false,false,true),"unconfigured refused");
+   check(!UsbPolicy.tetherReady(true,true,false,false,false,true),"charging/file transfer refused");
+   check(!UsbPolicy.tetherReady(true,true,true,false,true,true),"UVC cannot activate IP fallback");
+   check(UsbPolicy.interfaceName("rndis0")&&UsbPolicy.interfaceName("ncm0")&&UsbPolicy.interfaceName("usb0"),"known USB interface names");
+   for(String name:new String[]{"wlan0","ap0","rmnet0","eth0","tun0","usb","usbfoo","loopback"}){
+       try{LocalNetwork.usb(ip("192.168.42.1"),24,name);throw new AssertionError("non-USB interface allowed: "+name);}
+       catch(IllegalArgumentException expected){}
    }
-   check(UsbPolicy.previewAllowed(none)&&UsbPolicy.previewAutoStart(none),"detached local camera");
-   check(UsbPolicy.previewAllowed(unknown)&&!UsbPolicy.previewAutoStart(unknown),"unknown is manual preview only");
-   UsbPolicy.SetupGate gate=new UsbPolicy.SetupGate();
-   gate.observe(setup,100);
-   check(!gate.shouldOffer(setup,false,false),"no background launch");
-   check(!gate.shouldOffer(setup,true,true),"wait until camera released");
-   check(!gate.shouldOffer(ready,true,false)&&!gate.shouldOffer(starting,true,false),"no settings when webcam selected");
-   check(gate.shouldOffer(setup,true,false),"one foreground setup handoff");
-   check(!gate.shouldOffer(setup,true,false),"no loop after settings");
-   gate.observe(none,200);gate.observe(setup,400);
-   check(!gate.shouldOffer(setup,true,false),"transient USB reenumeration cannot repeat setup");
-   gate.observe(none,500);gate.observe(none,2001);
-   check(gate.stableDetached(2001),"stable physical unplug confirmed");
-   gate.observe(setup,2500);check(gate.shouldOffer(setup,true,false),"new cable insertion prompts again");
-   gate.manualOffer();check(!gate.shouldOffer(setup,true,false),"manual setup suppresses automatic launch");
-   System.out.println("PASS: direct USB webcam states, no false ready, camera release before negotiation, single setup handoff, stable disconnect and image transforms/masks.");
+   check(!usb.equals(LocalNetwork.usb(ip("192.168.42.1"),24,"ncm0")),"USB function change stops session");
+   try{LocalNetwork.usb(ip("100.64.0.4"),24,"rndis0");throw new AssertionError("carrier bind permitted");}
+   catch(IllegalArgumentException expected){}
+   System.out.println("PASS: USB UVC status, offline RNDIS/NCM policy, no Wi-Fi fallback, disconnect and interface change, private subnet and image transforms.");
  }
 }
+
