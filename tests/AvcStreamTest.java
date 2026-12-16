@@ -69,14 +69,14 @@ public final class AvcStreamTest {
         NativeCameraServer jpegCamera=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),user,pass,new NativeCameraServer.Trust(){public String known(){return "127.0.0.1";}public void save(String p){}},r->r.finish(true),0,0,false);
         ScheduledExecutorService jpegFeed=Executors.newSingleThreadScheduledExecutor();
         try{
-            jpegCamera.setCaptureEpoch(2,320,240);jpegCamera.setCodec(2,false);
-            BufferedImage im=new BufferedImage(320,240,BufferedImage.TYPE_INT_RGB);for(int y=0;y<240;y++)for(int x=0;x<320;x++)im.setRGB(x,y,(x*257+y*659)&0xffffff);
+            jpegCamera.setCaptureEpoch(2,640,480);jpegCamera.setCodec(2,false);
+            BufferedImage im=new BufferedImage(640,480,BufferedImage.TYPE_INT_RGB);for(int y=0;y<480;y++)for(int x=0;x<640;x++)im.setRGB(x,y,(x*257+y*659)&0xffffff);
             ByteArrayOutputStream b=new ByteArrayOutputStream();require(ImageIO.write(im,"jpeg",b),"JPEG encoding");byte[] jpg=b.toByteArray();
-            jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(jpg,320,240,2),0,67,TimeUnit.MILLISECONDS);
+            jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(jpg,640,480,2),0,67,TimeUnit.MILLISECONDS);
             Path fallback=dir.resolve("jpeg-decoded.txt");
             run(Arrays.asList("ffmpeg","-hide_banner","-loglevel","error","-y","-rtsp_transport","udp","-i","rtsp://"+user+":"+pass+"@127.0.0.1:"+jpegCamera.rtsp.getLocalPort()+"/live","-an","-frames:v","12","-f","framecrc",fallback.toString()),dir.resolve("jpeg-decoder.log"));
             long decoded=Files.lines(fallback).filter(l->!l.startsWith("#")&&!l.trim().isEmpty()).count();require(decoded==12,"twelve MJPEG fallback frames");
-            System.out.println("PASS: authenticated MJPEG fallback RTSP/RTP UDP: "+decoded+" decoded 320x240 frames.");
+            System.out.println("PASS: authenticated Windows VGA compatibility MJPEG RTSP/RTP UDP: "+decoded+" decoded 640x480 frames.");
         }finally{jpegFeed.shutdownNow();jpegCamera.close();}
     }
 }

@@ -50,10 +50,10 @@ final class CaptureEngine {
     byte[] nv21,rotated;
     final ByteArrayOutputStream jpeg=new ByteArrayOutputStream(256000);
     long lastFrame;
-    CaptureEngine(Context context,boolean front,int wantedHeight,boolean mirror,int rotation,boolean portrait,int effect,java.io.File imageFile,boolean preferAvc,Listener listener) {
+    CaptureEngine(Context context,boolean front,int wantedHeight,boolean mirror,int rotation,boolean portrait,int effect,java.io.File imageFile,boolean preferAvc,boolean compatibility,Listener listener) {
         this.preferAvc=preferAvc;this.manager=(CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
         this.front=front;this.wantedHeight=wantedHeight;this.mirror=mirror;
-        outputWidth=portrait?wantedHeight:Nv21.longSide(wantedHeight);outputHeight=portrait?Nv21.longSide(wantedHeight):wantedHeight;
+        int longSide=compatibility?640:Nv21.longSide(wantedHeight);outputWidth=portrait?wantedHeight:longSide;outputHeight=portrait?longSide:wantedHeight;
         effects=new SelfieEffects(context,effect,imageFile,outputWidth,outputHeight);
         this.displayDegrees=rotation;this.listener=listener;this.quality=wantedHeight>=1080?82:78;
     }
@@ -62,7 +62,7 @@ final class CaptureEngine {
     private void open(){
         if(closed)return;
         if(preferAvc)try{
-            avc=new AvcEncoder(outputWidth,outputHeight,wantedHeight>=1080?12:18,new AvcEncoder.Listener(){
+            avc=new AvcEncoder(outputWidth,outputHeight,15,new AvcEncoder.Listener(){
                 public void config(RtpAvc.Config config){listener.avcConfig(config);}
                 public void frame(RtpAvc frame){avcReady=true;listener.avcFrame(frame);}
             });listener.codec(true);
@@ -142,7 +142,7 @@ final class CaptureEngine {
         try(Image img=r.acquireLatestImage()){
             if(img==null||closed)return;
             long now=SystemClock.elapsedRealtime();
-            if(now-lastFrame<(wantedHeight>=1080?83:55))return;
+            if(now-lastFrame<66)return;
             lastFrame=now;
             Rect crop=img.getCropRect();int w=crop.width(),h=crop.height();
             if((w&1)!=0||(h&1)!=0||(crop.left&1)!=0||(crop.top&1)!=0)return;

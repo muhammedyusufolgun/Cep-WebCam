@@ -1,4 +1,4 @@
-# Cep WebCam 2.4 — Windows yerleşik ağ kamerası
+# Cep WebCam 2.5 — Windows yerleşik ağ kamerası
 
 Android telefonu ev Wi-Fi ağı üzerinden Windows 11 bilgisayara yerel bir ONVIF ağ kamerası olarak sunar. **OBS, bilgisayar istemcisi, tarayıcı veya harici sunucu gerekmez.** Bu, ONVIF Profile S yönelimli H.264/MJPEG kamera uygulamasıdır; resmi ONVIF uyumluluk sertifikası yoktur ve gerçek Windows/Android eşleşmesi henüz fiziksel cihazda test edilmemiştir.
 
@@ -14,6 +14,15 @@ Android telefonu ev Wi-Fi ağı üzerinden Windows 11 bilgisayara yerel bir ONVI
 Windows, güvenlik nedeniyle yerleşik ayarlardan ilk eşleştirmeyi kullanıcıya bırakır. Sonraki kullanımda kamera kimliği, parola (Android Keystore ile şifreli) ve aynı özel ağdaki onaylı IP korunur. Windows'ta kamera kaydı ve DHCP adresleri değişmezse tekrar eşleştirme gerekmemesi amaçlanmıştır. IP/ağ değişirse telefon onayı veya Windows'ta yeniden ekleme gerekebilir. Windows'un kamera ekleme işlemi veya herhangi bir bilgisayar uygulamasını uzaktan otomatik başlatma yapılmaz.
 
 Uygulama ön planda açıldığında otomatik başlar; kapatıldığında veya ağ değiştiğinde durur. İstenirse yayın durdurulabilir. Mobil erişim noktası yalnızca elle seçilir; mobil operatör ağı üzerinden uzaktan erişim yoktur.
+
+## 2.5 — Windows şifre ekranı ve önizleme
+
+- ONVIF erişim sınıfları ayrıldı. GetDeviceInformation, GetScopes ve GetDiscoveryMode artık HTTP Digest veya geçerli WS-Security hesabı ve telefon izni gerektirir. GetSystemDateAndTime, GetCapabilities, GetServices, GetHostname, GetEndpointReference ve iki servisin GetServiceCapabilities çağrıları keşif için açıktır; görüntü veya hesap bilgisi içermez.
+- Windows bağlantı ön kontrolünde HTTP GET/HEAD için 401 Digest isteği; doğru yanıt yalnızca kimlik doğrulamasını gösterir, eşleşme veya görüntü izni vermez. Eski veya tekrar kullanılan doğru Digest yanıtı yeniden doğrulama için yeni nonce ile reddedilir; replay kabul edilmez.
+- Varsayılan Windows uyumluluk modu: **640×480 yatay MJPEG, 15 FPS**. Kapatarak kaydedilmiş HD/H.264 ve dikey/yatay seçeneklerine dönülür. Bu değişiklikte, eski Windows profilinin temizlenebilmesi için 2.5'e geçişte cihaz kimliği yeniden oluşturulur; kullanıcı adı ve parola korunur. Windows eski kayıt kaldırılmalıdır.
+- WSD metadata servis adresleri, seçili GetCapabilities kategorisi, RTSP kontrol yolu ve UDP Transport yanıtı iyileştirildi. İsteğe bağlı standart ONVIF keşif ek adı Yerel; tek ad varsayılan olarak korunur.
+- Bağlantı günlüğüne parola ekranı ön kontrolü, HTTP TCP ve eşleştirme olayları eklendi. Günlük kopyalama isteğe bağlıdır; parola, kullanıcı adı veya görüntü içermez. Uygulama internete veri göndermez.
+- Yerel protokol ve gerçek FFmpeg çözme testleri geçer; fiziksel Windows önizleme sonucu ve resmi ONVIF sertifikası doğrulanmış değildir.
 
 ## 2.4 — Windows profil ve bağlantı onarımı
 

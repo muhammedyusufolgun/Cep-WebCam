@@ -48,6 +48,25 @@ final class DigestAuth {
         Nonce n=nonces.get(token);
         return n==null||System.nanoTime()-n.time>TTL;
     }
+    synchronized boolean stale(String header,String method,String target,String origin){
+        if(stale(header))return true;
+        if(header==null||header.length()>4096||!header.regionMatches(true,0,"Digest ",0,7))return false;
+        Matcher m=FIELD.matcher(header.substring(7));Map<String,String> f=new HashMap<>();
+        while(m.find()){if(f.put(m.group(1).toLowerCase(Locale.US),m.group(2)!=null?m.group(2):m.group(3))!=null)return false;}
+        String signed=f.get("uri"),response=f.get("response"),token=f.get("nonce");
+        Nonce n=nonces.get(token);String alg=f.get("algorithm");
+        if(n==null||!username.equals(f.get("username"))||!REALM.equals(f.get("realm"))||!sameTarget(signed,target,origin)||response==null||!response.matches("[a-fA-F0-9]{32}")||(alg!=null&&!alg.equalsIgnoreCase("MD5")))return false;
+        String a1=md5(username+":"+REALM+":"+password),a2=md5(method+":"+signed),qop=f.get("qop"),expected;
+        if(qop==null){
+            if(!n.legacy.contains(method+" "+signed))return false;
+            expected=md5(a1+":"+token+":"+a2);
+        }else{
+            String nc=f.get("nc"),cnonce=f.get("cnonce");if(!"auth".equalsIgnoreCase(qop)||nc==null||!nc.matches("[a-fA-F0-9]{8}")||cnonce==null)return false;
+            long count=Long.parseLong(nc,16);Counter c=n.counters.get(cnonce);if(c==null||count==0||c.accepts(count))return false;
+            expected=md5(a1+":"+token+":"+nc+":"+cnonce+":"+qop+":"+a2);
+        }
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),response.toLowerCase(Locale.US).getBytes(StandardCharsets.US_ASCII));
+    }
     // Windows can use an absolute URI in Authorization and origin form in the request (or vice versa).
     // Only the same exact local origin/path pair is equivalent.
     static boolean sameTarget(String signed,String actual,String origin){

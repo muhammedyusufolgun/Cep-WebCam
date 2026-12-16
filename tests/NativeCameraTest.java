@@ -91,10 +91,12 @@ public final class NativeCameraTest {
         check(!auth.verify(valid,"GET","/onvif/media_service"),"method protected");
         check(auth.verify(valid,"POST","/onvif/media_service"),"digest valid");
         check(!auth.verify(valid,"POST","/onvif/media_service"),"nonce count replay rejected");
+        check(auth.stale(valid,"POST","/onvif/media_service",null),"valid replay challenged with fresh nonce, not accepted");
         check(!auth.verify(digest(auth.challenge(),"POST","/onvif/media_service","cep","wrong",true),"POST","/onvif/media_service"),"bad password");
         String legacy=digest(auth.challenge(),"POST","/onvif/media_service","cep",pw,false);
         check(auth.verify(legacy,"POST","/onvif/media_service"),"legacy digest accepts valid password");
         check(!auth.verify(legacy,"POST","/onvif/media_service"),"legacy replay rejected");
+        check(auth.stale(legacy,"POST","/onvif/media_service",null),"valid legacy duplicate requests fresh nonce");
         String absolute=digest(auth.challenge(),"POST","http://192.168.1.2:8080/onvif/media_service","cep",pw,true);
         check(!auth.verify(absolute,"POST","/onvif/media_service","http://192.168.1.3:8080"),"wrong absolute origin rejected");
         check(auth.verify(absolute,"POST","/onvif/media_service","http://192.168.1.2:8080"),"absolute/path equivalent");
@@ -104,7 +106,7 @@ public final class NativeCameraTest {
         check(auth.verify(d3,"POST","/onvif/media_service")&&auth.verify(d1,"POST","/onvif/media_service")&&!auth.verify(d1,"POST","/onvif/media_service"),"parallel digest counts accepted once out of order");
         DigestAuth restarted=new DigestAuth("cep",pw,true);check(restarted.stale(d1)&&restarted.challenge(true).contains("stale=true"),"refresh old Windows cached nonce");
         String discovery=NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","urn:uuid:request","123","http://192.168.1.2:8080/onvif/device_service",1,2);
-        Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(!discovery.contains("/name/")&&!discovery.contains("Telefon")&&NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","id","123","http://192.168.1.2:8080/onvif/device_service",1,2,true).contains("/name/MYO-Cep-WebCam"),"single discovery name default, ONVIF name scope compatibility option");
+        Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(!discovery.contains("/name/")&&!discovery.contains("Telefon")&&NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","id","123","http://192.168.1.2:8080/onvif/device_service",1,2,true).contains("/name/Yerel"),"single discovery name default, ONVIF name scope compatibility option");
         check(NativeCameraServer.scopeMatches(OnvifSoap.SCOPES,"onvif://www.onvif.org/Profile")&&!NativeCameraServer.scopeMatches(OnvifSoap.SCOPES,"onvif://www.onvif.org/Profile/Stream"),"scope matching respects segment boundaries");
         check(discovery.contains("NetworkVideoTransmitter")&&discovery.contains("urn:uuid:request")&&OnvifSoap.first(d.getDocumentElement(),"ProbeMatch")!=null,"WS-Discovery reply");
         try{OnvifSoap.parse("<!DOCTYPE x [<!ENTITY d SYSTEM 'http://example.com'>]><x>&d;</x>".getBytes(StandardCharsets.UTF_8));throw new AssertionError("external entity");}catch(IOException expected){}
@@ -120,10 +122,29 @@ public final class NativeCameraTest {
         try{
             s.publish(data,640,480);
             String path="/onvif/media_service",body=soap(OnvifSoap.MEDIA,"GetProfiles","");
-            check(http(s,"/onvif/device_service",null,soap(OnvifSoap.DEVICE,"GetDeviceInformation",""),200).contains("<tds:Manufacturer>MYO</tds:Manufacturer>"),"device info MYO");
+            String devicePath="/onvif/device_service",deviceInfo=soap(OnvifSoap.DEVICE,"GetDeviceInformation","");
+            for(String protectedOp:new String[]{"GetDeviceInformation","GetScopes","GetDiscoveryMode"}){
+                String protectedBody=soap(OnvifSoap.DEVICE,protectedOp,"");
+                String authChallenge=http(s,devicePath,null,protectedBody,401);
+                check(authChallenge.startsWith("Digest ")&&authChallenge.contains("qop=\"auth\""),"protected system operation challenges with digest: "+protectedOp);
+                check(s.approvedAddress()==null,"unauthenticated discovery cannot pair");
+            }
+            String deviceInfoChallenge=http(s,devicePath,null,deviceInfo,401);
+            check(http(s,devicePath,digest(deviceInfoChallenge,"POST",devicePath,"MYO-test",pw,true),deviceInfo,403).contains("Approve"),"password alone cannot bypass phone approval");
+            check(http(s,devicePath,null,soap(OnvifSoap.DEVICE,"GetSystemDateAndTime",""),200).contains("UTCDateTime"),"public date discovery");
+            String mediaCapsResponse=http(s,path,null,soap(OnvifSoap.MEDIA,"GetServiceCapabilities",""),200);
+            check(mediaCapsResponse.contains("StreamingCapabilities"),"public media capability discovery");
+            String caps=http(s,devicePath,null,soap(OnvifSoap.DEVICE,"GetCapabilities","<x:Category>Media</x:Category>"),200);
+            check(caps.contains("<tt:Media>")&&!caps.contains("<tt:Device>"),"media category only");
+            HttpURLConnection head=(HttpURLConnection)new URL(s.soap.device).openConnection(Proxy.NO_PROXY);head.setRequestMethod("HEAD");head.setConnectTimeout(3000);head.setReadTimeout(3000);
+            check(head.getResponseCode()==401&&head.getHeaderField("WWW-Authenticate").startsWith("Digest "),"HTTP HEAD probe requests credentials");head.disconnect();
+            HttpURLConnection get=(HttpURLConnection)new URL(s.soap.device).openConnection(Proxy.NO_PROXY);get.setRequestMethod("GET");get.setConnectTimeout(3000);get.setReadTimeout(3000);
+            check(get.getResponseCode()==401,"HTTP GET probe requests credentials");String probeChallenge=get.getHeaderField("WWW-Authenticate");get.disconnect();
+            get=(HttpURLConnection)new URL(s.soap.device).openConnection(Proxy.NO_PROXY);get.setRequestProperty("Authorization",digest(probeChallenge,"GET",devicePath,"MYO-test",pw,true));get.setConnectTimeout(3000);get.setReadTimeout(3000);
+            check(get.getResponseCode()==200&&s.approvedAddress()==null,"authenticated probe grants no pairing/video permission");get.disconnect();
             String wsd="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\"><s:Header><a:Action>"+OnvifSoap.TRANSFER_OLD+"/Get</a:Action><a:MessageID>urn:uuid:test</a:MessageID></s:Header><s:Body/></s:Envelope>";
             String meta=http(s,"/onvif/device_service",null,wsd,200);
-            check(meta.contains("MYO-Cep-WebCam")&&meta.contains("urn:uuid:test")&&!meta.contains(pw),"WSD device metadata");
+            check(meta.contains("MYO-Cep-WebCam")&&meta.contains("urn:uuid:test")&&meta.contains(s.soap.media)&&meta.contains(s.soap.device)&&!meta.contains(pw),"WSD device metadata");
             String challenge=http(s,path,null,body,401);
             check(http(s,path,digest(challenge,"POST",path,"MYO-test",pw,true),body,403).contains("Approve"),"phone denied");
             permit.set(true);
@@ -134,6 +155,8 @@ public final class NativeCameraTest {
             token=token.replace("nc=00000001","nc=00000002").replace(DigestAuth.md5(a1+":"+n+":00000001:abc123:auth:"+a2),DigestAuth.md5(a1+":"+n+":00000002:abc123:auth:"+a2));
             String profiles=http(s,path,token,body,200);check(profiles.contains("cep-profile")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>")&&profiles.contains("<tt:Width>640</tt:Width>"),"authenticated profile");
             check(saved[0]!=null,"trusted device persists");
+            check(call(s,devicePath,"GetDeviceInformation","").contains("<tds:Manufacturer>MYO</tds:Manufacturer>"),"authenticated device info MYO");
+            check(call(s,devicePath,"GetScopes","").contains("Profile/Streaming"),"authenticated scopes");
             expectAndKeepAlive(s);
             String snapshotPath="/onvif/snapshot";
             URL snapshotUrl=new URL(s.soap.snapshotUri);
