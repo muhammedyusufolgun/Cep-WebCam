@@ -40,9 +40,9 @@ java -jar "$BT/lib/apksigner.jar" sign --ks "$BUILD/signing.p12" --ks-pass env:S
 java -jar "$BT/lib/apksigner.jar" verify --verbose --print-certs "$BUILD/Cep-WebCam.apk"
 "$BT/zipalign" -c 4 "$BUILD/Cep-WebCam.apk"
 if [[ -n "${ECJ_JAR:-}" ]]; then
-  java -jar "$ECJ_JAR" -21 -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,StreamServer}.java tests/CoreTest.java
+  java -jar "$ECJ_JAR" -21 -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,LocalNetwork,StreamServer}.java tests/CoreTest.java
 else
-  javac -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,StreamServer}.java tests/CoreTest.java
+  javac -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,LocalNetwork,StreamServer}.java tests/CoreTest.java
 fi
 java -cp "$BUILD/test" tr.olgun.cepwebcam.CoreTest
 sha256sum "$BUILD/Cep-WebCam.apk" > "$BUILD/Cep-WebCam.apk.sha256"

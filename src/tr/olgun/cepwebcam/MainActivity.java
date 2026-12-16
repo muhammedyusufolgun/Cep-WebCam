@@ -19,8 +19,10 @@ public final class MainActivity extends Activity {
     Handler ui=new Handler(Looper.getMainLooper());
     LinearLayout root;
     TextView status, connection, address, info, previewHint, footer, settingsHint;
-    Button start,copy,obsCopy,frontButton,backButton,rotateButton,helpButton;
-    Spinner quality;
+    Button start,frontButton,backButton,rotateButton,helpButton;
+    Spinner quality,networkMode;
+    AlertDialog pairingDialog;
+    StreamServer.PairRequest pendingPair;
     Switch mirror;
     FrameLayout previewBox;
     ImageView preview;
@@ -28,7 +30,7 @@ public final class MainActivity extends Activity {
     int extraRotation;
     volatile long generation;
     StreamServer server; CaptureEngine engine;
-    InetAddress boundAddress;
+    LocalNetwork boundNetwork;
     volatile long lastPreview,lastFrameTime;
     volatile int frameWidth,frameHeight;
     volatile long frames;
@@ -37,7 +39,7 @@ public final class MainActivity extends Activity {
     final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         build();
@@ -88,11 +90,17 @@ public final class MainActivity extends Activity {
         info=text("Canlı yayın başlatılmadı",12,MUTED,false);add(root,info);space(root,13);
         start=button("Yayını başlat",true);start.setMinHeight(dp(54));start.setTextSize(17);start.setOnClickListener(v->{if(active)stop("Yayın durduruldu.");else beginWithPermission();});add(root,start);space(root,14);
         LinearLayout connectCard=card();add(connectCard,text("Bilgisayar bağlantısı",16,INK,true));space(connectCard,6);
-        connection=text("Wi-Fi ağı kontrol ediliyor…",13,MUTED,false);add(connectCard,connection);space(connectCard,9);
-        address=text("Yayın başlayınca adres burada görünecek.",13,INK,true);address.setTextIsSelectable(true);address.setPadding(dp(11),dp(12),dp(11),dp(12));address.setBackground(bg(0xfff1f5f9,0,8));add(connectCard,address);space(connectCard,9);
-        LinearLayout actions=row();
-        copy=button("Adresi kopyala",false);copy.setOnClickListener(v->copy(false));weighted(actions,copy);gap(actions,8);
-        obsCopy=button("OBS adresi",false);obsCopy.setOnClickListener(v->copy(true));weighted(actions,obsCopy);add(connectCard,actions);
+        networkMode=new Spinner(this);
+        ArrayAdapter<String> modes=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Otomatik yerel ağ","Wi-Fi","Mobil erişim noktası"});
+        networkMode.setAdapter(modes);
+        add(connectCard,networkMode);
+        networkMode.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> p,View v,int position,long id){if(!active)refresh();}
+            public void onNothingSelected(AdapterView<?> p){}
+        });
+        connection=text("Yerel ağ kontrol ediliyor…",13,MUTED,false);add(connectCard,connection);space(connectCard,9);
+        address=text("Yayın başlayınca adres burada görünecek.",13,INK,true);address.setTextIsSelectable(false);address.setPadding(dp(11),dp(12),dp(11),dp(12));address.setBackground(bg(0xfff1f5f9,0,8));add(connectCard,address);space(connectCard,9);
+        add(connectCard,text("Adres ve kodu bilgisayara elle girin. Telefonda bağlantıya izin verin.",12,MUTED,false));
         add(root,connectCard);space(root,12);
         LinearLayout settings=card();add(settings,text("Kamera ayarları",16,INK,true));space(settings,9);
         LinearLayout cameras=row();backButton=button("Arka kamera",true);frontButton=button("Ön kamera",false);
@@ -103,9 +111,9 @@ public final class MainActivity extends Activity {
         rotateButton=button("Döndür 90°",false);rotateButton.setOnClickListener(v->{extraRotation=(extraRotation+90)%360;if(engine!=null)engine.extraRotation=extraRotation;rotateButton.setText("Döndür "+extraRotation+"°");});weighted(opts,rotateButton);add(settings,opts);
         space(settings,5);settingsHint=text("Kamera ve çözünürlüğü yayın kapalıyken değiştirebilirsiniz.",12,MUTED,false);add(settings,settingsHint);add(root,settings);space(root,12);
         LinearLayout guide=card();add(guide,text("Nasıl kullanılır?",16,INK,true));space(guide,6);
-        add(guide,text("1. Telefonu ve bilgisayarı aynı güvenilir Wi-Fi ağına bağlayın.\n2. Yayını başlatın, ekrandaki kısa adresi bilgisayarın tarayıcısına yazın ve bağlantı kodunu girin.\n3. Toplantı uygulamalarında kamera olarak kullanmak için OBS sanal kamerayı yapılandırın.",13,INK,false));
+        add(guide,text("1. Aynı güvenilir Wi-Fi ağına bağlanın veya telefonun mobil erişim noktasını açıp bilgisayarı bu ağa bağlayın.\n2. Yayını başlatın, ekrandaki kısa adresi bilgisayarın tarayıcısına yazın ve bağlantı kodunu girip telefonda onaylayın.\n3. Toplantı uygulamalarında kamera olarak kullanmak için OBS sanal kamerayı yapılandırın.",13,INK,false));
         space(guide,9);helpButton=button("OBS kurulum adımları",false);helpButton.setOnClickListener(v->help());add(guide,helpButton);
-        space(guide,9);add(guide,text("Yayın yalnızca uygulama ekrandayken çalışır. Yerel HTTP görüntüsü şifrelenmez; adresi yalnızca güvendiğiniz kişilerle paylaşın.",12,MUTED,false));add(root,guide);
+        space(guide,9);add(guide,text("Sadece seçili özel yerel ağdaki onaylanan bilgisayar bağlanabilir. Bulut ve dış sunucu kullanılmaz. Yerel HTTP şifrelenmez; kişisel, parola korumalı erişim noktası kullanın.",12,MUTED,false));add(root,guide);
         space(root,13);footer=text("Muhammed Yusuf OLGUN",12,MUTED,false);footer.setGravity(Gravity.CENTER);add(root,footer);
         controls();
     }
@@ -123,29 +131,65 @@ public final class MainActivity extends Activity {
         int r=getWindowManager().getDefaultDisplay().getRotation();
         return r==Surface.ROTATION_90?90:r==Surface.ROTATION_180?180:r==Surface.ROTATION_270?270:0;
     }
-    InetAddress findWifi(){
+    static boolean wifiInterface(String name){
+        if(name==null)return false;
+        name=name.toLowerCase(Locale.US);
+        return name.startsWith("wlan")||name.startsWith("ap")||name.startsWith("swlan")||name.startsWith("wifi")||name.startsWith("softap");
+    }
+    LocalNetwork findLocal(){
+        ArrayList<LocalNetwork> wifi=new ArrayList<>(),hotspot=new ArrayList<>();
+        HashSet<String> clientInterfaces=new HashSet<>(),blockedInterfaces=new HashSet<>();
         try{
             ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
             for(Network n:cm.getAllNetworks()){
                 NetworkCapabilities nc=cm.getNetworkCapabilities(n);
-                if(nc==null||!nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN))continue;
-                LinkProperties lp=cm.getLinkProperties(n);if(lp==null)continue;
-                for(LinkAddress la:lp.getLinkAddresses()){
-                    InetAddress a=la.getAddress();if(a instanceof Inet4Address&&!a.isLoopbackAddress()&&!a.isLinkLocalAddress())return a;
+                LinkProperties lp=cm.getLinkProperties(n);
+                if(nc==null||lp==null||lp.getInterfaceName()==null)continue;
+                String name=lp.getInterfaceName();
+                if(!nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)){
+                    blockedInterfaces.add(name);continue;
                 }
-            }
-            // Phone hotspot: only recognize Wi-Fi/AP interface names, not cellular or VPN.
-            Enumeration<NetworkInterface> ifs=NetworkInterface.getNetworkInterfaces();
-            while(ifs!=null&&ifs.hasMoreElements()){
-                NetworkInterface ni=ifs.nextElement();String name=ni.getName().toLowerCase(Locale.US);
-                if(!(name.startsWith("wlan")||name.startsWith("ap")||name.startsWith("swlan")||name.startsWith("wifi")||name.startsWith("softap"))||!ni.isUp())continue;
-                Enumeration<InetAddress> addresses=ni.getInetAddresses();
-                while(addresses.hasMoreElements()){
-                    InetAddress a=addresses.nextElement();if(a instanceof Inet4Address&&a.isSiteLocalAddress()&&!a.isLoopbackAddress())return a;
+                clientInterfaces.add(name);
+                for(LinkAddress la:lp.getLinkAddresses()){
+                    try{wifi.add(new LocalNetwork(la.getAddress(),la.getPrefixLength(),name,false));}catch(IllegalArgumentException ignored){}
                 }
             }
         }catch(Exception ignored){}
-        return null;
+        // Hotspot is a local Wi-Fi interface (not the mobile-data WAN interface).
+        // Only known Wi-Fi interface names and actual private prefix/address pairs are accepted.
+        try{
+            Enumeration<NetworkInterface> ifs=NetworkInterface.getNetworkInterfaces();
+            while(ifs!=null&&ifs.hasMoreElements()){
+                NetworkInterface ni=ifs.nextElement();String name=ni.getName();
+                if(!wifiInterface(name)||!ni.isUp()||blockedInterfaces.contains(name)||clientInterfaces.contains(name))continue;
+                for(InterfaceAddress ia:ni.getInterfaceAddresses()){
+                    try{hotspot.add(new LocalNetwork(ia.getAddress(),ia.getNetworkPrefixLength(),name,true));}catch(IllegalArgumentException ignored){}
+                }
+            }
+        }catch(Exception ignored){}
+        Comparator<LocalNetwork> order=(x,y)->{
+            int c=x.interfaceName.compareTo(y.interfaceName);return c!=0?c:x.address.getHostAddress().compareTo(y.address.getHostAddress());
+        };
+        Collections.sort(wifi,order);Collections.sort(hotspot,order);
+        int mode=networkMode==null?0:networkMode.getSelectedItemPosition();
+        if(mode==1)return wifi.isEmpty()?null:wifi.get(0);
+        if(mode==2)return hotspot.isEmpty()?null:hotspot.get(0);
+        if(!wifi.isEmpty())return wifi.get(0);
+        return hotspot.isEmpty()?null:hotspot.get(0);
+    }
+    void showPairRequest(StreamServer.PairRequest request){
+        ui.post(()->{
+            if(!active||!request.pending()||isFinishing()){request.finish(false);return;}
+            pendingPair=request;
+            pairingDialog=new AlertDialog.Builder(this).setTitle("Bağlantı isteği")
+                .setMessage(request.peer.getHostAddress()+"\n\nBu bilgisayara canlı kamera görüntüsü göndermeye izin veriyor musunuz? Yalnızca bu IP adresi yayın alabilir.")
+                .setPositiveButton("İzin ver",(d,w)->request.finish(true))
+                .setNegativeButton("Reddet",(d,w)->request.finish(false))
+                .setOnCancelListener(d->request.finish(false)).create();
+            pairingDialog.setOnDismissListener(d->{request.finish(false);if(pendingPair==request){pendingPair=null;pairingDialog=null;}});
+            pairingDialog.show();
+            ui.postDelayed(()->{if(pendingPair==request){request.finish(false);if(pairingDialog!=null)pairingDialog.dismiss();}},25000);
+        });
     }
     void beginWithPermission(){
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
@@ -159,9 +203,9 @@ public final class MainActivity extends Activity {
     }
     void begin(){
         if(active||isFinishing())return;
-        InetAddress ip=findWifi();if(ip==null){notifyUser("Önce telefonu Wi-Fi ağına bağlayın.");return;}
-        try{server=new StreamServer(ip);}catch(Exception e){notifyUser("Yerel yayın başlatılamadı: "+e.getClass().getSimpleName());return;}
-        boundAddress=ip;active=true;startTime=SystemClock.elapsedRealtime();lastPreview=0;lastFrameTime=0;frameWidth=0;frameHeight=0;frames=0;previousFrames=0;previousTime=startTime;
+        LocalNetwork net=findLocal();if(net==null){notifyUser("Özel Wi-Fi veya mobil erişim noktası bulunamadı. Seçili bağlantı modunu kontrol edin.");return;}
+        try{server=new StreamServer(net,this::showPairRequest);}catch(Exception e){notifyUser("Yerel yayın başlatılamadı: "+e.getClass().getSimpleName());return;}
+        boundNetwork=net;active=true;startTime=SystemClock.elapsedRealtime();lastPreview=0;lastFrameTime=0;frameWidth=0;frameHeight=0;frames=0;previousFrames=0;previousTime=startTime;
         long token=++generation;
         final StreamServer local=server;
         int height=new int[]{480,720,1080}[quality.getSelectedItemPosition()];
@@ -187,7 +231,7 @@ public final class MainActivity extends Activity {
     }
     void controls(){
         boolean enabled=active;
-        copy.setEnabled(enabled);obsCopy.setEnabled(enabled);copy.setAlpha(enabled?1f:.38f);obsCopy.setAlpha(enabled?1f:.38f);
+        networkMode.setEnabled(!enabled);networkMode.setAlpha(enabled?.5f:1f);
         frontButton.setEnabled(!enabled);backButton.setEnabled(!enabled);quality.setEnabled(!enabled);
         frontButton.setAlpha(enabled?.5f:1);backButton.setAlpha(enabled?.5f:1);quality.setAlpha(enabled?.5f:1);
         start.setText(active?"Yayını durdur":"Yayını başlat");
@@ -198,14 +242,19 @@ public final class MainActivity extends Activity {
         ++generation;active=false;
         CaptureEngine old=engine;engine=null;if(old!=null)old.close();
         StreamServer s=server;server=null;if(s!=null)s.close();
-        boundAddress=null;preview.setImageDrawable(null);visibleBitmap=null;
+        if(pendingPair!=null)pendingPair.finish(false);
+        if(pairingDialog!=null)pairingDialog.dismiss();
+        boundNetwork=null;preview.setImageDrawable(null);visibleBitmap=null;
         previewHint.setText("Kamera kapalı");previewHint.setVisibility(View.VISIBLE);
         info.setText(reason);address.setText("Yayın başlayınca adres burada görünecek.");controls();refresh();
     }
     void refresh(){
-        InetAddress ip=findWifi();
-        if(active&&(!Objects.equals(ip,boundAddress))){stop("Wi-Fi bağlantısı değişti. Yayını yeniden başlatın.");return;}
-        connection.setText(ip==null?"● Wi-Fi bağlı değil":"● Yerel ağ · "+ip.getHostAddress());connection.setTextColor(ip==null?MUTED:GREEN);
+        if(connection==null||status==null)return;
+        LocalNetwork net=findLocal();
+        if(active&&(!Objects.equals(net,boundNetwork))){stop("Yerel ağ değişti. Yayın güvenlik için kapatıldı.");return;}
+        String approved=server==null?null:server.approvedAddress();
+        connection.setText(net==null?"● Özel yerel ağ bulunamadı":"● "+net.label()+" · "+net.address.getHostAddress()+(active?(approved==null?"\nBilgisayar onayı bekleniyor":"\nOnaylanan bilgisayar: "+approved):""));
+        connection.setTextColor(net==null?MUTED:GREEN);
         if(active){
             long now=SystemClock.elapsedRealtime();
             if(engine!=null)engine.displayDegrees=degrees();
@@ -218,17 +267,11 @@ public final class MainActivity extends Activity {
             }
         }else{status.setText("● HAZIR");status.setTextColor(MUTED);}
     }
-    void copy(boolean clean){
-        if(server==null)return;
-        String value=server.url()+(clean?"?clean=1":"");
-        ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Cep WebCam",value));
-        notifyUser(clean?"OBS adresi kopyalandı.":"Bağlantı adresi kopyalandı.");
-    }
     void notifyUser(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
     void help(){
         new AlertDialog.Builder(this).setTitle("Bilgisayarda sanal kamera").setMessage(
         "Windows, macOS veya Linux bilgisayarda (OBS sanal kamera desteği varsa):\n\n"+
-        "1. OBS Studio'yu kurun ve açın.\n2. Telefonda yayını başlatın. Bilgisayarda tarayıcıdan kısa adresi açın, kodu girin ve OBS görünümüne tıklayın. Tarayıcı adresini kopyalayın. (Alternatif: telefonda OBS adresi düğmesiyle doğrudan adresi alın.)\n3. OBS → Kaynaklar → + → Tarayıcı (Browser). Yerel dosya seçili olmasın. Kopyalanan adresi girin. Genişliği 1280, yüksekliği 720 yapın; gerekirse boyutları değiştirin.\n4. OBS'de Sanal Kamerayı Başlat seçeneğini kullanın. Toplantı uygulamasında OBS Virtual Camera'yı seçin.\n\nBu sürüm yalnızca görüntü gönderir. Bilgisayar mikrofonunu kullanabilirsiniz. Yeni yayın başlatıldığında bağlantı adresi yenilenir.").setPositiveButton("Tamam",null).show();
+        "1. OBS Studio'yu kurun ve açın.\n2. Telefonda yayını başlatın. Bilgisayarda tarayıcıdan kısa adresi açın, kodu girin, telefonda bağlantıyı onaylayın ve OBS görünümüne tıklayın. Tarayıcı adresini kopyalayın.\n3. OBS → Kaynaklar → + → Tarayıcı (Browser). Yerel dosya seçili olmasın. Kopyalanan adresi girin. Genişliği 1280, yüksekliği 720 yapın; gerekirse boyutları değiştirin.\n4. OBS'de Sanal Kamerayı Başlat seçeneğini kullanın. Toplantı uygulamasında OBS Virtual Camera'yı seçin.\n\nBu sürüm yalnızca görüntü gönderir. Bilgisayar mikrofonunu kullanabilirsiniz. Yeni yayın başlatıldığında bağlantı adresi yenilenir.").setPositiveButton("Tamam",null).show();
     }
     @Override protected void onStop(){
         super.onStop();
