@@ -31,16 +31,19 @@ final class LocalCredentials {
             Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,b,0,12));
             String result=new String(c.doFinal(b,12,b.length-12),StandardCharsets.UTF_8);
-            return result.matches("[0-9a-f]{16}")?result:null;
+            return CredentialRules.validPassword(result)?result:null;
         }catch(Exception e){return null;}
     }
-    static boolean write(SharedPreferences prefs,String password){
+    static boolean write(SharedPreferences prefs,String password){return write(prefs,null,password);}
+    static boolean write(SharedPreferences prefs,String user,String password){
         try{
             Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
             byte[] iv=c.getIV(),encrypted=c.doFinal(password.getBytes(StandardCharsets.UTF_8));
             if(iv.length!=12)throw new IllegalStateException();
             byte[] b=new byte[iv.length+encrypted.length];System.arraycopy(iv,0,b,0,iv.length);System.arraycopy(encrypted,0,b,iv.length,encrypted.length);
-            return prefs.edit().putString(PREF,Base64.encodeToString(b,Base64.NO_WRAP)).remove("password").commit();
-        }catch(Exception e){prefs.edit().remove(PREF).remove("password").apply();return false;}
+            SharedPreferences.Editor edit=prefs.edit().putString(PREF,Base64.encodeToString(b,Base64.NO_WRAP)).remove("password");
+            if(user!=null)edit.putString("camera_user",user).remove("trusted_peer").remove("trusted_scope");
+            return edit.commit();
+        }catch(Exception e){return false;}
     }
 }

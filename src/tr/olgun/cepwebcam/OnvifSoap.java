@@ -12,7 +12,7 @@ import org.xml.sax.InputSource;
 final class OnvifSoap {
     static final String SOAP="http://www.w3.org/2003/05/soap-envelope", DEVICE="http://www.onvif.org/ver10/device/wsdl", MEDIA="http://www.onvif.org/ver10/media/wsdl", TT="http://www.onvif.org/ver10/schema";
     static final String NS=" xmlns:s=\""+SOAP+"\" xmlns:tds=\""+DEVICE+"\" xmlns:trt=\""+MEDIA+"\" xmlns:tt=\""+TT+"\" xmlns:a=\"http://www.w3.org/2005/08/addressing\"";
-    static final String SCOPES="onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/Profile/Streaming onvif://www.onvif.org/name/Cep-WebCam onvif://www.onvif.org/hardware/Cep-WebCam";
+    static final String SCOPES="onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/Profile/Streaming onvif://www.onvif.org/name/MYO-Cep-WebCam onvif://www.onvif.org/hardware/Cep-WebCam";
     static String esc(String s){return s==null?"":s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;");}
     static Document parse(byte[] data)throws Exception{
         if(data.length>65536)throw new IOException("XML length");
@@ -35,16 +35,36 @@ final class OnvifSoap {
         Node n=bodies.item(0).getFirstChild();while(n!=null&&!(n instanceof Element))n=n.getNextSibling();
         if(n==null)throw new IOException("SOAP operation");return (Element)n;
     }
-    final String device,media,rtsp,id,ip,iface;
+    final String device,media,rtsp,id,ip,iface,username;
     final int prefix;
     volatile int width=1280,height=720;
     final LinkedHashMap<String,String> profiles=new LinkedHashMap<>();
-    OnvifSoap(String ip,int port,int rtspPort,String id,String iface,int prefix){
-        this.id=id;this.ip=ip;this.iface=iface;this.prefix=prefix;
+    OnvifSoap(String ip,int port,int rtspPort,String id,String iface,int prefix,String username){
+        this.username=username;this.id=id;this.ip=ip;this.iface=iface;this.prefix=prefix;
         device="http://"+ip+":"+port+"/onvif/device_service";
         media="http://"+ip+":"+port+"/onvif/media_service";
         rtsp="rtsp://"+ip+":"+rtspPort+"/live";
         profiles.put("cep-profile","Cep WebCam");
+    }
+    static final String TRANSFER_OLD="http://schemas.xmlsoap.org/ws/2004/09/transfer",TRANSFER_NEW="http://www.w3.org/2009/09/ws-tra";
+    static final String DPWS_OLD="http://schemas.xmlsoap.org/ws/2006/02/devprof",DPWS_NEW="http://docs.oasis-open.org/ws-dd/ns/dpws/2009/01";
+    String metadata(Document document){
+        Element root=document.getDocumentElement(),action=first(root,"Action");
+        if(action==null)return null;
+        String request=action.getTextContent().trim();
+        if(!request.equals(TRANSFER_OLD+"/Get")&&!request.equals(TRANSFER_NEW+"/Get"))return null;
+        String addr=action.getNamespaceURI();
+        boolean modern="http://www.w3.org/2005/08/addressing".equals(addr);
+        if(!modern&&!"http://schemas.xmlsoap.org/ws/2004/08/addressing".equals(addr))return null;
+        String transfer=request.substring(0,request.length()-4),dpws=modern?DPWS_NEW:DPWS_OLD;
+        String mex=modern?"http://www.w3.org/2009/09/ws-mex":"http://schemas.xmlsoap.org/ws/2004/09/mex";
+        // WS-Transfer device description is metadata only, never credentials or image content.
+        String relates=esc(value(root,"MessageID")),epr="<a:EndpointReference><a:Address>urn:uuid:"+esc(id)+"</a:Address></a:EndpointReference>";
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+SOAP+"\" xmlns:a=\""+addr+"\" xmlns:mex=\""+mex+"\" xmlns:dp=\""+dpws+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\"><s:Header>"+
+            "<a:Action>"+transfer+"/GetResponse</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID><a:RelatesTo>"+relates+"</a:RelatesTo><a:To>"+addr+(modern?"/anonymous":"/role/anonymous")+"</a:To></s:Header><s:Body><mex:Metadata>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/ThisModel\"><dp:ThisModel><dp:Manufacturer xml:lang=\"tr-TR\">MYO</dp:Manufacturer><dp:Manufacturer xml:lang=\"en-US\">MYO</dp:Manufacturer><dp:ModelName xml:lang=\"en-US\">Cep-WebCam</dp:ModelName><dp:ModelNumber>2.1</dp:ModelNumber></dp:ThisModel></mex:MetadataSection>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/ThisDevice\"><dp:ThisDevice><dp:FriendlyName xml:lang=\"en-US\">MYO (Cep-WebCam)</dp:FriendlyName><dp:FirmwareVersion>2.1</dp:FirmwareVersion><dp:SerialNumber>"+esc(id)+"</dp:SerialNumber></dp:ThisDevice></mex:MetadataSection>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/Relationship\"><dp:Relationship Type=\""+dpws+"/host\"><dp:Host>"+epr+"<dp:Types>dn:NetworkVideoTransmitter</dp:Types><dp:ServiceId>urn:uuid:"+esc(id)+"</dp:ServiceId></dp:Host></dp:Relationship></mex:MetadataSection></mex:Metadata></s:Body></s:Envelope>";
     }
     static String envelope(String xml){return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope"+NS+"><s:Body>"+xml+"</s:Body></s:Envelope>";}
     static String fault(String reason){return envelope("<s:Fault><s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason><s:Text xml:lang=\"en\">"+esc(reason)+"</s:Text></s:Reason></s:Fault>");}
@@ -64,7 +84,7 @@ final class OnvifSoap {
         if(DEVICE.equals(ns)){
             p="tds";
             switch(name){
-                case "GetDeviceInformation":a="<tds:Manufacturer>Olgun</tds:Manufacturer><tds:Model>Cep WebCam</tds:Model><tds:FirmwareVersion>2.0</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
+                case "GetDeviceInformation":a="<tds:Manufacturer>MYO</tds:Manufacturer><tds:Model>Cep-WebCam</tds:Model><tds:FirmwareVersion>2.1</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
                 case "GetSystemDateAndTime":a=dateTime();break;
                 case "GetCapabilities":a=capabilities();break;
                 case "GetServices":
@@ -72,12 +92,12 @@ final class OnvifSoap {
                 case "GetServiceCapabilities":a="<tds:Capabilities><tds:Network IPFilter=\"false\" ZeroConfiguration=\"false\" IPVersion6=\"false\" DynDNS=\"false\"/><tds:Security HTTPDigest=\"true\" UsernameToken=\"false\" TLS1.2=\"false\"/><tds:System DiscoveryResolve=\"true\" DiscoveryBye=\"true\" RemoteDiscovery=\"false\"/></tds:Capabilities>";break;
                 case "GetScopes":for(String scope:SCOPES.split(" "))a+="<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>"+scope+"</tt:ScopeItem></tds:Scopes>";break;
                 case "GetEndpointReference":a="<tds:GUID>urn:uuid:"+id+"</tds:GUID>";break;
-                case "GetHostname":a="<tds:HostnameInformation><tt:FromDHCP>false</tt:FromDHCP><tt:Name>Cep-WebCam</tt:Name></tds:HostnameInformation>";break;
+                case "GetHostname":a="<tds:HostnameInformation><tt:FromDHCP>false</tt:FromDHCP><tt:Name>MYO-Cep-WebCam</tt:Name></tds:HostnameInformation>";break;
                 case "GetDiscoveryMode":a="<tds:DiscoveryMode>Discoverable</tds:DiscoveryMode>";break;
                 case "GetNetworkInterfaces":a="<tds:NetworkInterfaces token=\"wifi\"><tt:Enabled>true</tt:Enabled><tt:Info><tt:Name>"+esc(iface)+"</tt:Name><tt:HwAddress>02:00:00:00:00:01</tt:HwAddress><tt:MTU>1500</tt:MTU></tt:Info><tt:IPv4><tt:Enabled>true</tt:Enabled><tt:Config><tt:Manual><tt:Address>"+ip+"</tt:Address><tt:PrefixLength>"+prefix+"</tt:PrefixLength></tt:Manual><tt:DHCP>false</tt:DHCP></tt:Config></tt:IPv4></tds:NetworkInterfaces>";break;
                 case "GetNetworkProtocols":a="<tds:NetworkProtocols><tt:Name>HTTP</tt:Name><tt:Enabled>true</tt:Enabled><tt:Port>"+device.substring(device.indexOf(':',7)+1,device.indexOf('/',7))+"</tt:Port></tds:NetworkProtocols><tds:NetworkProtocols><tt:Name>RTSP</tt:Name><tt:Enabled>true</tt:Enabled><tt:Port>"+rtsp.substring(rtsp.indexOf(':',7)+1,rtsp.indexOf('/',7))+"</tt:Port></tds:NetworkProtocols>";break;
                 case "GetNTP":a="<tds:NTPInformation><tt:FromDHCP>false</tt:FromDHCP></tds:NTPInformation>";break;
-                case "GetUsers":a="<tds:User><tt:Username>cep</tt:Username><tt:UserLevel>Administrator</tt:UserLevel></tds:User>";break;
+                case "GetUsers":a="<tds:User><tt:Username>"+esc(username)+"</tt:Username><tt:UserLevel>Administrator</tt:UserLevel></tds:User>";break;
                 default:throw new IOException("Unsupported device operation");
             }
         }else if(MEDIA.equals(ns)){

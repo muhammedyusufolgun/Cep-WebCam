@@ -1,0 +1,8 @@
+Cep WebCam includes the MediaPipe Selfie Segmenter (float16, version 1)
+from Google, distributed under Apache License 2.0.
+Model source: https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite
+Documentation: https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter
+Inference runtime: Google LiteRT 1.4.1, Apache License 2.0.
+Source: https://github.com/google-ai-edge/LiteRT
+See LiteRT-LICENSE.txt for license and third-party notices.
+The model and inference runtime are bundled; neither is downloaded at runtime.

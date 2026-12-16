@@ -59,26 +59,40 @@ public final class NativeCameraTest {
         check(packets.size()>1&&seq==(100+packets.size())&&packets.get(0)[17]==(byte)255&&RtpJpeg.u16(packets.get(0),22)==128,"quant tables / RTP packetization");
         check((packets.get(packets.size()-1)[1]&128)!=0&&packets.stream().allMatch(p->p.length<=1200),"last marker / MTU");
         AtomicBoolean permit=new AtomicBoolean(false);String[] saved={null};
-        NativeCameraServer s=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),pw,new NativeCameraServer.Trust(){public String known(){return saved[0];}public void save(String p){saved[0]=p;}},r->r.finish(permit.get()),0,0,false);
+        NativeCameraServer s=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),"MYO-test",pw,new NativeCameraServer.Trust(){public String known(){return saved[0];}public void save(String p){saved[0]=p;}},r->r.finish(permit.get()),0,0,false);
         try{
             s.publish(data,640,480);
             String path="/onvif/media_service",body=soap(OnvifSoap.MEDIA,"GetProfiles","");
-            check(http(s,"/onvif/device_service",null,soap(OnvifSoap.DEVICE,"GetDeviceInformation",""),200).contains("Cep WebCam"),"device info");
+            check(http(s,"/onvif/device_service",null,soap(OnvifSoap.DEVICE,"GetDeviceInformation",""),200).contains("<tds:Manufacturer>MYO</tds:Manufacturer>"),"device info MYO");
+            String wsd="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\"><s:Header><a:Action>"+OnvifSoap.TRANSFER_OLD+"/Get</a:Action><a:MessageID>urn:uuid:test</a:MessageID></s:Header><s:Body/></s:Envelope>";
+            String meta=http(s,"/onvif/device_service",null,wsd,200);
+            check(meta.contains("MYO (Cep-WebCam)")&&meta.contains("urn:uuid:test")&&!meta.contains(pw),"WSD device metadata");
             String challenge=http(s,path,null,body,401);
-            check(http(s,path,digest(challenge,"POST",path,"cep",pw,true),body,403).contains("Approve"),"phone denied");
+            check(http(s,path,digest(challenge,"POST",path,"MYO-test",pw,true),body,403).contains("Approve"),"phone denied");
             permit.set(true);
             // New nonce count / cnonce after rejection; authentication is valid even when first connection is refused.
-            String token=digest(challenge,"POST",path,"cep",pw,true);
+            String token=digest(challenge,"POST",path,"MYO-test",pw,true);
             String n=challenge.split("nonce=\"")[1].split("\"")[0];
-            String a1=DigestAuth.md5("cep:"+DigestAuth.REALM+":"+pw),a2=DigestAuth.md5("POST:"+path);
+            String a1=DigestAuth.md5("MYO-test:"+DigestAuth.REALM+":"+pw),a2=DigestAuth.md5("POST:"+path);
             token=token.replace("nc=00000001","nc=00000002").replace(DigestAuth.md5(a1+":"+n+":00000001:abc123:auth:"+a2),DigestAuth.md5(a1+":"+n+":00000002:abc123:auth:"+a2));
             String profiles=http(s,path,token,body,200);check(profiles.contains("cep-profile")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>")&&profiles.contains("<tt:Width>640</tt:Width>"),"authenticated profile");
             check(saved[0]!=null,"trusted device persists");
+            s.setCaptureEpoch(10,480,848);
+            s.publish(data,640,480,9);check(s.frame==null&&s.soap.width==480,"stale raw frames blocked");
+            s.setCaptureEpoch(11,640,480);s.publish(data,640,480,11);check(s.frame!=null,"current capture epoch allowed");
+            String usersPath="/onvif/device_service",users=soap(OnvifSoap.DEVICE,"GetUsers","");
+            String usersChallenge=http(s,usersPath,null,users,401);
+            String usersAuth=digest(usersChallenge,"POST",usersPath,"MYO-test",pw,true);
+            // GetUsers shares the HTTP nonce; use a fresh cnonce to avoid replay protection.
+            String nn=usersChallenge.split("nonce=\"")[1].split("\"")[0];
+            String aa=DigestAuth.md5("MYO-test:"+DigestAuth.REALM+":"+pw),bb=DigestAuth.md5("POST:"+usersPath);
+            usersAuth=usersAuth.replace("abc123","abc456").replace(DigestAuth.md5(aa+":"+nn+":00000001:abc123:auth:"+bb),DigestAuth.md5(aa+":"+nn+":00000001:abc456:auth:"+bb));
+            check(http(s,usersPath,usersAuth,users,200).contains("<tt:Username>MYO-test</tt:Username>"),"custom ONVIF username");
             try(Socket sock=new Socket(s.net.address,s.rtsp.getLocalPort())){
                 sock.setSoTimeout(3000);BufferedReader in=new BufferedReader(new InputStreamReader(sock.getInputStream(),StandardCharsets.US_ASCII));
                 String uri=s.soap.rtsp;
                 Resp r=rtsp(sock,in,"DESCRIBE",uri,"",1);check(r.status.contains("401"),"RTSP password required");
-                String rtspAuth=digest(r.headers.get("www-authenticate"),"DESCRIBE",uri,"cep",pw,false);
+                String rtspAuth=digest(r.headers.get("www-authenticate"),"DESCRIBE",uri,"MYO-test",pw,false);
                 r=rtsp(sock,in,"DESCRIBE",uri,"Authorization: "+rtspAuth+"\r\n",2);check(r.status.contains("200")&&r.body.contains("JPEG/90000"),"RTSP SDP");
                 try(DatagramSocket rtp=new DatagramSocket(null);DatagramSocket rtcp=new DatagramSocket(null)){
                     boolean ok=false;

@@ -14,6 +14,16 @@ public final class CoreTest {
    check(Arrays.equals(Nv21.transform(src,4,2,180,false,null),new byte[]{7,6,5,4,3,2,1,0,12,13,10,11}),"180");
    check(Arrays.equals(Nv21.transform(src,4,2,270,false,null),new byte[]{3,7,2,6,1,5,0,4,12,13,10,11}),"270");
    check(Arrays.equals(Nv21.transform(src,4,2,0,true,null),new byte[]{3,2,1,0,7,6,5,4,12,13,10,11}),"mirror");
+   check(CredentialRules.validUser("MYO.user")&&!CredentialRules.validUser("bad:user"),"local custom username validation");
+   check(CredentialRules.validPassword("MySecret123!")&&!CredentialRules.validPassword("123456789012")&&!CredentialRules.validPassword("short"),"password validation");
+   check(Arrays.equals(Nv21.resizeCrop(src,4,2,2,2,null),new byte[]{0,1,4,5,10,11}),"even centered NV21 crop");
+   byte[] maskImage=src.clone();
+   BackgroundMask.apply(maskImage,4,2,new float[]{1,0,1,0},2,2,null);
+   check(Arrays.equals(maskImage,new byte[]{0,1,16,16,4,5,16,16,10,11,(byte)128,(byte)128}),"person only masked Y and UV");
+   byte[] replacement=new byte[12];Arrays.fill(replacement,(byte)55);maskImage=src.clone();
+   BackgroundMask.apply(maskImage,4,2,new float[]{1,0,1,0},2,2,replacement);
+   check(maskImage[0]==0&&maskImage[2]==55&&maskImage[10]==55,"custom background");
+   BackgroundMask.apply(maskImage,4,2,null,2,2,replacement);check(maskImage[0]==16&&maskImage[8]==(byte)128,"failed mask black");
    LocalNetwork home=new LocalNetwork(ip("192.168.1.20"),24,"wlan0",false);
    check(home.allows(ip("192.168.1.30")),"same subnet");
    check(!home.allows(ip("192.168.2.30")),"different subnet");

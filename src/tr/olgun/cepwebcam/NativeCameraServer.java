@@ -15,14 +15,14 @@ import org.w3c.dom.*;
  */
 final class NativeCameraServer implements Closeable {
     static final int HTTP_PORT=8080,RTSP_PORT=8554,DISCOVERY_PORT=3702;
-    static final String USER="cep";
+    
     static final byte[] CRLF={13,10};
     static final String D05="http://schemas.xmlsoap.org/ws/2005/04/discovery", D09="http://docs.oasis-open.org/ws-dd/ns/discovery/2009/01";
     static final int MAX_BODY=65536;
     interface Trust { String known(); void save(String peer); }
     interface Prompt { void request(PairRequest request); }
     final LocalNetwork net;
-    final String id,password;
+    final String id,username,password;
     final Trust trust;
     final Prompt prompt;
     final OnvifSoap soap;
@@ -42,16 +42,18 @@ final class NativeCameraServer implements Closeable {
     final Object frameLock=new Object();
     RtpJpeg frame;
     long generation;
+    volatile long captureEpoch;
+    final Set<Socket> rtspSockets=Collections.synchronizedSet(new HashSet<>());
     final long instance=System.currentTimeMillis()/1000;
     final AtomicInteger messageNumber=new AtomicInteger();
-    NativeCameraServer(LocalNetwork net,String id,String password,Trust trust,Prompt prompt) throws IOException{
-        this(net,id,password,trust,prompt,HTTP_PORT,RTSP_PORT,true);
+    NativeCameraServer(LocalNetwork net,String id,String username,String password,Trust trust,Prompt prompt) throws IOException{
+        this(net,id,username,password,trust,prompt,HTTP_PORT,RTSP_PORT,true);
     }
     // Discovery disabled and ephemeral ports are used by the local protocol unit test.
-    NativeCameraServer(LocalNetwork net,String id,String password,Trust trust,Prompt prompt,int hp,int rp,boolean discover)throws IOException{
+    NativeCameraServer(LocalNetwork net,String id,String username,String password,Trust trust,Prompt prompt,int hp,int rp,boolean discover)throws IOException{
         if(net.localTest&&(discover||!net.address.isLoopbackAddress()))throw new IOException("Test mode must be loopback only");
-        this.net=net;this.id=id;this.password=password;this.trust=trust;this.prompt=prompt;
-        httpAuth=new DigestAuth(USER,password,true);
+        this.net=net;this.id=id;this.username=username;this.password=password;this.trust=trust;this.prompt=prompt;
+        httpAuth=new DigestAuth(username,password,true);
         String peer=trust.known();
         try{if(peer!=null&&peer.matches("[0-9.]{7,15}")){
             String[] parts=peer.split("\\.");if(parts.length==4){byte[] raw=new byte[4];boolean valid=true;for(int i=0;i<4;i++){int v=Integer.parseInt(parts[i]);if(v<0||v>255)valid=false;raw[i]=(byte)v;}InetAddress a=InetAddress.getByAddress(raw);if(valid&&net.allows(a))approvedPeer=a;}
@@ -60,7 +62,7 @@ final class NativeCameraServer implements Closeable {
         try{
             h.setReuseAddress(true);r.setReuseAddress(true);
             h.bind(new InetSocketAddress(net.address,hp),8);r.bind(new InetSocketAddress(net.address,rp),8);
-            soap=new OnvifSoap(net.address.getHostAddress(),h.getLocalPort(),r.getLocalPort(),id,net.interfaceName,net.prefix);
+            soap=new OnvifSoap(net.address.getHostAddress(),h.getLocalPort(),r.getLocalPort(),id,net.interfaceName,net.prefix,username);
             http=h;rtsp=r;
             if(discover)setupDiscovery();
         }catch(IOException|RuntimeException e){try{h.close();}catch(Exception ignored){}try{r.close();}catch(Exception ignored){}if(discovery!=null)discovery.close();if(discoveryReply!=null)discoveryReply.close();throw e;}
@@ -71,10 +73,19 @@ final class NativeCameraServer implements Closeable {
     String baseUrl(){return soap.device;}
     String approvedAddress(){InetAddress p=approvedPeer;return p==null?null:p.getHostAddress();}
     int count(){return viewers.get();}
-    void publish(byte[] data,int w,int h){
+    void setCaptureEpoch(long epoch,int w,int h){
+        boolean geometryChanged;
+        synchronized(frameLock){
+            captureEpoch=epoch;frame=null;generation++;
+            geometryChanged=soap.width!=w||soap.height!=h;soap.width=w;soap.height=h;frameLock.notifyAll();
+        }
+        if(geometryChanged)synchronized(rtspSockets){for(Socket s:rtspSockets)try{s.close();}catch(IOException ignored){}}
+    }
+    void publish(byte[] data,int w,int h){publish(data,w,h,captureEpoch);}
+    void publish(byte[] data,int w,int h,long epoch){
         try{
             RtpJpeg next=RtpJpeg.parse(data);
-            synchronized(frameLock){if(closed)return;soap.width=next.width;soap.height=next.height;frame=next;generation++;frameLock.notifyAll();}
+            synchronized(frameLock){if(closed||epoch!=captureEpoch)return;soap.width=next.width;soap.height=next.height;frame=next;generation++;frameLock.notifyAll();}
         }catch(IOException ignored){}
     }
     private void setupDiscovery() throws IOException{
@@ -93,7 +104,7 @@ final class NativeCameraServer implements Closeable {
         String to=D09.equals(version)?addr+"/anonymous":addr+"/role/anonymous";
         boolean probe="ProbeMatches".equals(kind),resolve="ResolveMatches".equals(kind);
         String body="<a:EndpointReference><a:Address>urn:uuid:"+OnvifSoap.esc(id)+"</a:Address></a:EndpointReference>";
-        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device</d:Types><d:Scopes>"+OnvifSoap.SCOPES+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>1</d:MetadataVersion>";
+        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device</d:Types><d:Scopes>"+OnvifSoap.SCOPES+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>2</d:MetadataVersion>";
         if(probe)body="<d:ProbeMatch>"+body+"</d:ProbeMatch>";else if(resolve)body="<d:ResolveMatch>"+body+"</d:ResolveMatch>";
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\""+addr+"\" xmlns:d=\""+version+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\" xmlns:tds=\""+OnvifSoap.DEVICE+"\"><s:Header><a:Action s:mustUnderstand=\"1\">"+version+"/"+kind+"</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID>"+(relates==null?"":"<a:RelatesTo>"+OnvifSoap.esc(relates)+"</a:RelatesTo>")+"<a:To s:mustUnderstand=\"1\">"+(probe||resolve?to:(D09.equals(version)?"urn:docs-oasis-open-org:ws-dd:ns:discovery:2009:01":"urn:schemas-xmlsoap-org:ws:2005:04:discovery"))+"</a:To><d:AppSequence s:mustUnderstand=\"1\" InstanceId=\""+instance+"\" MessageNumber=\""+number+"\"/></s:Header><s:Body><d:"+kind+">"+body+"</d:"+kind+"></s:Body></s:Envelope>";
     }
@@ -136,7 +147,7 @@ final class NativeCameraServer implements Closeable {
                 Socket s=server.accept();
                 if(!net.allows(s.getInetAddress())||closed){s.close();continue;}
                 synchronized(sockets){if(closed){s.close();break;}sockets.add(s);}
-                try{pool.execute(()->{try(Socket conn=s){conn.setTcpNoDelay(true);if(isRtsp)handleRtsp(conn);else handleHttp(conn);}catch(Exception ignored){}finally{sockets.remove(s);}});}
+                try{pool.execute(()->{try(Socket conn=s){conn.setTcpNoDelay(true);if(isRtsp){rtspSockets.add(s);handleRtsp(conn);}else handleHttp(conn);}catch(Exception ignored){}finally{rtspSockets.remove(s);sockets.remove(s);}});}
                 catch(RejectedExecutionException e){sockets.remove(s);s.close();}
             }catch(IOException e){if(!closed)close();}
         }
@@ -213,7 +224,7 @@ final class NativeCameraServer implements Closeable {
             httpReply(out,"404 Not Found","",OnvifSoap.fault("ONVIF endpoint only"));return;
         }
         Element op;Document document;
-        try{document=OnvifSoap.parse(req.body);op=OnvifSoap.operation(document);}catch(Exception e){httpReply(out,"400 Bad Request","",OnvifSoap.fault("Invalid SOAP"));return;}
+        try{document=OnvifSoap.parse(req.body);String description=path.endsWith("device_service")?soap.metadata(document):null;if(description!=null){httpReply(out,"200 OK","",description);return;}op=OnvifSoap.operation(document);}catch(Exception e){httpReply(out,"400 Bad Request","",OnvifSoap.fault("Invalid SOAP"));return;}
         String name=op.getLocalName();
         boolean metadata=OnvifSoap.DEVICE.equals(op.getNamespaceURI())&&Arrays.asList("GetSystemDateAndTime","GetDeviceInformation","GetCapabilities","GetServices","GetScopes","GetEndpointReference").contains(name);
         if(!metadata){
@@ -245,6 +256,7 @@ final class NativeCameraServer implements Closeable {
     }
     static final Pattern PORTS=Pattern.compile("(?:^|;)client_port=([0-9]{1,5})-([0-9]{1,5})(?:;|$)",Pattern.CASE_INSENSITIVE);
     static final Pattern CHANNELS=Pattern.compile("(?:^|;)interleaved=([0-9]{1,3})-([0-9]{1,3})(?:;|$)",Pattern.CASE_INSENSITIVE);
+    static final class FrameReplaced extends IOException {}
     final class RtpSession implements Closeable {
         final Socket control;final OutputStream out;final InetAddress peer;
         final int ssrc=new SecureRandom().nextInt(),tsBase=new SecureRandom().nextInt();
@@ -293,15 +305,16 @@ final class NativeCameraServer implements Closeable {
             viewers.incrementAndGet();long last=-1,start=System.nanoTime(),lastReport=0;int packets=0,octets=0;
             try{
                 while(!dead&&!closed&&peer.equals(approvedPeer)){
-                    RtpJpeg image;
+                    RtpJpeg image;long epoch;
                     synchronized(frameLock){
                         while(!dead&&!closed&&(!playing||frame==null||last==generation))frameLock.wait(250);
-                        if(dead||closed)break;image=frame;last=generation;
+                        if(dead||closed)break;image=frame;last=generation;epoch=captureEpoch;
                     }
                     if(!playing)continue;
                     int ts=tsBase+(int)((System.nanoTime()-start)*9/100000);
                     final int[] counts={0,0};
-                    sequence=image.send(sequence,ts,ssrc,(packet,length)->{send(packet,length,false);counts[0]++;counts[1]+=length-12;});
+                    try{sequence=image.send(sequence,ts,ssrc,(packet,length)->{if(epoch!=captureEpoch)throw new FrameReplaced();send(packet,length,false);counts[0]++;counts[1]+=length-12;});}
+                    catch(FrameReplaced changed){sequence=(sequence+counts[0])&65535;continue;}
                     packets+=counts[0];octets+=counts[1];
                     long now=System.currentTimeMillis();
                     if(now-lastReport>=3000){lastReport=now;byte[] sr=new byte[28];sr[0]=(byte)0x80;sr[1]=(byte)200;RtpJpeg.put16(sr,2,6);RtpJpeg.put32(sr,4,ssrc);RtpJpeg.put32(sr,8,(int)(now/1000+2208988800L));RtpJpeg.put32(sr,12,(int)((now%1000)*4294967296L/1000));RtpJpeg.put32(sr,16,ts);RtpJpeg.put32(sr,20,packets);RtpJpeg.put32(sr,24,octets);send(sr,sr.length,true);}
@@ -317,7 +330,7 @@ final class NativeCameraServer implements Closeable {
     private void handleRtsp(Socket socket)throws Exception{
         socket.setSoTimeout(65000);
         BufferedInputStream in=new BufferedInputStream(socket.getInputStream());OutputStream out=new BufferedOutputStream(socket.getOutputStream());
-        DigestAuth auth=new DigestAuth(USER,password,false);boolean authenticated=false;RtpSession session=null;
+        DigestAuth auth=new DigestAuth(username,password,false);boolean authenticated=false;RtpSession session=null;
         try{
             while(!closed){
                 Request req=Request.readRequest(in,true);

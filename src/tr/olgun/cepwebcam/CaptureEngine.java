@@ -22,10 +22,15 @@ final class CaptureEngine {
         void ready(int width,int height);
         void frame(byte[] jpg,int width,int height);
         void error(String message);
+        void effectWarning();
     }
     final CameraManager manager;
     final boolean front;
-    final int wantedHeight;
+    final int wantedHeight,outputWidth,outputHeight;
+    final SelfieEffects effects;
+    boolean effectWarning;
+    Runnable closeDone;boolean cleaned,cleanupStarted,deviceClosed;
+    byte[] sized;
     final Listener listener;
     final HandlerThread worker=new HandlerThread("cepwebcam-camera");
     Handler handler;
@@ -40,9 +45,11 @@ final class CaptureEngine {
     byte[] nv21,rotated;
     final ByteArrayOutputStream jpeg=new ByteArrayOutputStream(256000);
     long lastFrame;
-    CaptureEngine(Context context,boolean front,int wantedHeight,boolean mirror,int rotation,Listener listener) {
+    CaptureEngine(Context context,boolean front,int wantedHeight,boolean mirror,int rotation,boolean portrait,int effect,java.io.File imageFile,Listener listener) {
         this.manager=(CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
         this.front=front;this.wantedHeight=wantedHeight;this.mirror=mirror;
+        outputWidth=portrait?wantedHeight:Nv21.longSide(wantedHeight);outputHeight=portrait?Nv21.longSide(wantedHeight):wantedHeight;
+        effects=new SelfieEffects(context,effect,imageFile,outputWidth,outputHeight);
         this.displayDegrees=rotation;this.listener=listener;this.quality=wantedHeight>=1080?82:78;
     }
     void start(){worker.start();handler=new Handler(worker.getLooper());handler.post(this::open);}
@@ -67,10 +74,11 @@ final class CaptureEngine {
             opening=true;
             manager.openCamera(chosen,new CameraDevice.StateCallback(){
                 public void onOpened(CameraDevice c){
-                    opening=false;if(closed){c.close();cleanup();return;}camera=c;configure(cc,size);
+                    opening=false;camera=c;deviceClosed=false;if(closed){cleanup();return;}configure(cc,size);
                 }
-                public void onDisconnected(CameraDevice c){opening=false;c.close();if(closed){cleanup();return;}fail("Kamera bağlantısı kesildi.");}
-                public void onError(CameraDevice c,int e){opening=false;c.close();if(closed){cleanup();return;}fail("Kamera açılamadı. Başka bir uygulama kullanıyor olabilir (kod "+e+").");}
+                public void onDisconnected(CameraDevice c){opening=false;camera=c;c.close();if(closed){cleanup();return;}fail("Kamera bağlantısı kesildi.");}
+                public void onError(CameraDevice c,int e){opening=false;camera=c;c.close();if(closed){cleanup();return;}fail("Kamera açılamadı. Başka bir uygulama kullanıyor olabilir (kod "+e+").");}
+                @Override public void onClosed(CameraDevice c){deviceClosed=true;if(cleanupStarted)finishCleanup();}
             },handler);
         }catch(SecurityException e){opening=false;fail("Kamera izni yok.");}
         catch(Exception e){opening=false;fail("Kamera başlatılamadı: "+e.getClass().getSimpleName());}
@@ -111,7 +119,7 @@ final class CaptureEngine {
                 public void onConfigured(CameraCaptureSession cs){
                     if(closed){cs.close();return;}
                     session=cs;
-                    try{cs.setRepeatingRequest(request.build(),null,handler);listener.ready(size.getWidth(),size.getHeight());}
+                    try{cs.setRepeatingRequest(request.build(),null,handler);listener.ready(outputWidth,outputHeight);}
                     catch(Exception e){fail("Canlı çekim başlatılamadı.");}
                 }
                 public void onConfigureFailed(CameraCaptureSession cs){cs.close();fail("Bu kamera ayarı desteklenmiyor. Daha düşük çözünürlük deneyin.");}
@@ -134,9 +142,13 @@ final class CaptureEngine {
             int rot=(sensorRotation+(front?displayDegrees:-displayDegrees)+extraRotation+720)%360;
             byte[] data=Nv21.transform(nv21,w,h,rot,mirror,rotated);
             int ow=(rot==90||rot==270)?h:w,oh=(rot==90||rot==270)?w:h;
+            data=Nv21.resizeCrop(data,ow,oh,outputWidth,outputHeight,sized);
+            if(ow!=outputWidth||oh!=outputHeight)sized=data;
+            if(!effects.apply(data)&&!effectWarning){effectWarning=true;listener.effectWarning();}
+            if(closed)return;
             jpeg.reset();
-            if(new YuvImage(data,ImageFormat.NV21,ow,oh,null).compressToJpeg(new Rect(0,0,ow,oh),quality,jpeg)){
-                listener.frame(jpeg.toByteArray(),ow,oh);
+            if(new YuvImage(data,ImageFormat.NV21,outputWidth,outputHeight,null).compressToJpeg(new Rect(0,0,outputWidth,outputHeight),quality,jpeg)){
+                listener.frame(jpeg.toByteArray(),outputWidth,outputHeight);
             }
         }catch(Exception e){if(!closed)fail("Kamera görüntüsü işlenemedi. Çözünürlüğü düşürüp tekrar deneyin.");}
     }
@@ -158,15 +170,24 @@ final class CaptureEngine {
         }
     }
     private void fail(String msg){if(!closed&&!failed){failed=true;listener.error(msg);}}
-    void close(){
-        closed=true;
+    void close(){close(null);}
+    void close(Runnable done){
+        closeDone=done;closed=true;
         if(handler!=null)handler.post(()->{if(!opening)cleanup();else handler.postDelayed(this::cleanup,10000);});
     }
     private void cleanup(){
+        if(cleanupStarted)return;cleanupStarted=true;
+        effects.close();
         try{if(session!=null)session.close();}catch(Exception ignored){}
         try{if(camera!=null)camera.close();}catch(Exception ignored){}
         try{if(reader!=null)reader.close();}catch(Exception ignored){}
+        // CameraDevice onClosed confirms that the old sensor is released before opening another.
+        if(camera!=null&&!deviceClosed)handler.postDelayed(this::finishCleanup,2500);
+        else finishCleanup();
+    }
+    private void finishCleanup(){
+        if(cleaned)return;cleaned=true;
         handler.removeCallbacksAndMessages(null);
-        worker.quitSafely();
+        worker.quitSafely();if(closeDone!=null)closeDone.run();
     }
 }
