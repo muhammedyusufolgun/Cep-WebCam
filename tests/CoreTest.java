@@ -53,6 +53,17 @@ public final class CoreTest {
    check(!usb.equals(LocalNetwork.usb(ip("192.168.42.1"),24,"ncm0")),"USB function change stops session");
    try{LocalNetwork.usb(ip("100.64.0.4"),24,"rndis0");throw new AssertionError("carrier bind permitted");}
    catch(IllegalArgumentException expected){}
+   java.util.Set<String> reported=java.util.Collections.singleton("vendor_usb_gadget");
+   check(UsbPolicy.eligibleInterface("vendor_usb_gadget",true,true,reported,true,true,false,false,false,false,true),"Android 16/17 verified USB type works without old RNDIS flags");
+   check(UsbPolicy.eligibleInterface("vendor_usb_gadget",true,true,reported,false,false,false,false,false,false,true),"modern system verification when stickies incomplete");
+   check(!UsbPolicy.eligibleInterface("vendor_usb_gadget",true,true,reported,true,false,true,true,false,false,true),"explicit physical disconnect wins");
+   check(!UsbPolicy.eligibleInterface("vendor_usb_gadget",true,true,reported,true,true,false,false,false,false,false),"no online fallback");
+   check(!UsbPolicy.eligibleInterface("wlan0",true,true,java.util.Collections.singleton("wlan0"),true,true,true,true,false,false,true),"wireless rejected even if reported");
+   check(!UsbPolicy.eligibleInterface("vendor_usb_gadget",false,false,reported,true,true,true,true,false,false,true),"OEM name never accepted from guessing");
+   check(UsbPolicy.eligibleInterface("rndis0",true,false,java.util.Collections.emptySet(),true,true,true,true,false,false,true),"safe legacy fallback while public callback unavailable");
+   check(!UsbPolicy.eligibleInterface("rndis0",true,true,java.util.Collections.emptySet(),true,true,true,true,false,false,true),"explicit modern negative beats legacy");
+   check(LocalNetwork.reportedUsb(ip("192.168.42.1"),24,"vendor_usb_gadget").allows(ip("192.168.42.2")),"verified OEM USB subnet");
+   System.out.println("PASS: Android 16/17 USB interface confirmation, fail-closed fallback, explicit disconnect and offline protection.");
    System.out.println("PASS: USB UVC status, offline RNDIS/NCM policy, no Wi-Fi fallback, disconnect and interface change, private subnet and image transforms.");
  }
 }

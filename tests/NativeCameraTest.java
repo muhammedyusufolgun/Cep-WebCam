@@ -106,7 +106,14 @@ public final class NativeCameraTest {
         check(auth.verify(d3,"POST","/onvif/media_service")&&auth.verify(d1,"POST","/onvif/media_service")&&!auth.verify(d1,"POST","/onvif/media_service"),"parallel digest counts accepted once out of order");
         DigestAuth restarted=new DigestAuth("cep",pw,true);check(restarted.stale(d1)&&restarted.challenge(true).contains("stale=true"),"refresh old Windows cached nonce");
         String discovery=NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","urn:uuid:request","123","http://192.168.1.2:8080/onvif/device_service",1,2);
-        Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(!discovery.contains("/name/")&&!discovery.contains("Telefon")&&NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","id","123","http://192.168.1.2:8080/onvif/device_service",1,2,true).contains("/name/Yerel"),"single discovery name default, ONVIF name scope compatibility option");
+        Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(discovery.contains("/name/MYO-Cep-WebCam")&&!discovery.contains("Telefon")&&discovery.contains("dp:Device"),"single named ONVIF/DPWS discovery scope");
+        String modern=NativeCameraServer.discoveryMessage(NativeCameraServer.D09,"ProbeMatches","id","123","http://192.168.1.2:8080/onvif/device_service",1,2,false);check(OnvifSoap.parse(modern.getBytes(StandardCharsets.UTF_8)).getDocumentElement()!=null&&modern.contains(OnvifSoap.DPWS_NEW),"modern WS-Discovery/DPWS namespace");
+        for(String version:new String[]{NativeCameraServer.D05,NativeCameraServer.D09}){
+            String probe="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://www.w3.org/2005/08/addressing\" xmlns:d=\""+version+"\"><s:Header><a:MessageID>urn:uuid:windows-probe</a:MessageID></s:Header><s:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter dp:Device</d:Types><d:Scopes>onvif://www.onvif.org/Profile/Streaming</d:Scopes></d:Probe></s:Body></s:Envelope>";
+            String response=NativeCameraServer.discoveryResponse(probe.getBytes(StandardCharsets.UTF_8),"sample","http://192.168.42.1:8080/onvif/device_service",1,1,false);
+            check(response!=null&&response.contains("urn:uuid:windows-probe")&&response.contains("ProbeMatches")&&response.contains("192.168.42.1:8080"),"Windows probe answered for "+version);
+            check(NativeCameraServer.discoveryResponse(probe.replace("Profile/Streaming","Profile/Unsupported").getBytes(StandardCharsets.UTF_8),"sample","http://192.168.42.1:8080/onvif/device_service",1,1,false)==null,"foreign scope refused");
+        }
         check(NativeCameraServer.scopeMatches(OnvifSoap.SCOPES,"onvif://www.onvif.org/Profile")&&!NativeCameraServer.scopeMatches(OnvifSoap.SCOPES,"onvif://www.onvif.org/Profile/Stream"),"scope matching respects segment boundaries");
         check(discovery.contains("NetworkVideoTransmitter")&&discovery.contains("urn:uuid:request")&&OnvifSoap.first(d.getDocumentElement(),"ProbeMatch")!=null,"WS-Discovery reply");
         try{OnvifSoap.parse("<!DOCTYPE x [<!ENTITY d SYSTEM 'http://example.com'>]><x>&d;</x>".getBytes(StandardCharsets.UTF_8));throw new AssertionError("external entity");}catch(IOException expected){}
@@ -123,14 +130,17 @@ public final class NativeCameraTest {
             s.publish(data,640,480);
             String path="/onvif/media_service",body=soap(OnvifSoap.MEDIA,"GetProfiles","");
             String devicePath="/onvif/device_service",deviceInfo=soap(OnvifSoap.DEVICE,"GetDeviceInformation","");
-            for(String protectedOp:new String[]{"GetDeviceInformation","GetScopes","GetDiscoveryMode"}){
+            for(String protectedOp:new String[]{"GetUsers","GetNetworkInterfaces","GetNetworkProtocols"}){
                 String protectedBody=soap(OnvifSoap.DEVICE,protectedOp,"");
                 String authChallenge=http(s,devicePath,null,protectedBody,401);
                 check(authChallenge.startsWith("Digest ")&&authChallenge.contains("qop=\"auth\""),"protected system operation challenges with digest: "+protectedOp);
                 check(s.approvedAddress()==null,"unauthenticated discovery cannot pair");
             }
-            String deviceInfoChallenge=http(s,devicePath,null,deviceInfo,401);
-            check(http(s,devicePath,digest(deviceInfoChallenge,"POST",devicePath,"MYO-test",pw,true),deviceInfo,403).contains("Approve"),"password alone cannot bypass phone approval");
+            s.startAdvertisement();check(s.discoverable(),"discovery independent of video encoder");
+            check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>MYO</tds:Manufacturer>")&&s.approvedAddress()==null,"public device identity does not grant video permission");
+            String usersOnly=soap(OnvifSoap.DEVICE,"GetUsers","");
+            String usersChallengeEarly=http(s,devicePath,null,usersOnly,401);
+            check(http(s,devicePath,digest(usersChallengeEarly,"POST",devicePath,"MYO-test",pw,true),usersOnly,403).contains("Approve"),"password alone cannot bypass phone approval");
             check(http(s,devicePath,null,soap(OnvifSoap.DEVICE,"GetSystemDateAndTime",""),200).contains("UTCDateTime"),"public date discovery");
             String mediaCapsResponse=http(s,path,null,soap(OnvifSoap.MEDIA,"GetServiceCapabilities",""),200);
             check(mediaCapsResponse.contains("StreamingCapabilities"),"public media capability discovery");
@@ -155,8 +165,8 @@ public final class NativeCameraTest {
             token=token.replace("nc=00000001","nc=00000002").replace(DigestAuth.md5(a1+":"+n+":00000001:abc123:auth:"+a2),DigestAuth.md5(a1+":"+n+":00000002:abc123:auth:"+a2));
             String profiles=http(s,path,token,body,200);check(profiles.contains("cep-profile")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>")&&profiles.contains("<tt:Width>640</tt:Width>"),"authenticated profile");
             check(saved[0]!=null,"trusted device persists");
-            check(call(s,devicePath,"GetDeviceInformation","").contains("<tds:Manufacturer>MYO</tds:Manufacturer>"),"authenticated device info MYO");
-            check(call(s,devicePath,"GetScopes","").contains("Profile/Streaming"),"authenticated scopes");
+            check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>MYO</tds:Manufacturer>"),"authenticated device info MYO");
+            check(http(s,devicePath,null,soap(OnvifSoap.DEVICE,"GetScopes",""),200).contains("Profile/Streaming"),"authenticated scopes");
             expectAndKeepAlive(s);
             String snapshotPath="/onvif/snapshot";
             URL snapshotUrl=new URL(s.soap.snapshotUri);
@@ -236,6 +246,16 @@ public final class NativeCameraTest {
             Future<String> two=clients.submit(()->http(parallel,p,b,request,200));Thread.sleep(180);pending.get().finish(true);
             check(one.get(3,TimeUnit.SECONDS).contains("cep-profile")&&two.get(3,TimeUnit.SECONDS).contains("cep-profile")&&prompts.get()==1,"parallel requests share one authenticated approval");
         }finally{parallel.close();clients.shutdownNow();}
+        NativeCameraServer automatic=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),"MYO-test",pw,new NativeCameraServer.Trust(){public String known(){return null;}public void save(String peer){}},r->{throw new AssertionError("automatic pairing must not require a dialog");},0,0,false);
+        try{
+            automatic.armAutomaticPairing();automatic.startAdvertisement();
+            String q="/onvif/media_service",request=soap(OnvifSoap.MEDIA,"GetProfiles","");
+            check(automatic.automaticPairing()&&automatic.discoverable(),"automatic cable pairing and early discovery");
+            String challenge=http(automatic,q,null,request,401);
+            check(http(automatic,q,digest(challenge,"POST",q,"MYO-test","wrong-password",true),request,401).contains("Digest")&&automatic.approvedAddress()==null,"incorrect account never receives auto approval");
+            check(NativeCameraTest.call(automatic,q,"GetProfiles","").contains("cep-profile")&&automatic.approvedAddress()!=null&&!automatic.automaticPairing(),"one correct account receives automatic approval");
+        }finally{automatic.close();}
+        System.out.println("PASS: immediate discovery, dual WS-Discovery protocol probes and automatic authenticated USB pairing.");
         AtomicBoolean cable=new AtomicBoolean(true);
         NativeCameraServer guarded=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),"MYO-test",pw,new NativeCameraServer.Trust(){public String known(){return null;}public void save(String peer){}},req->req.finish(false),0,0,false,false,cable::get);
         try{

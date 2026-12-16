@@ -13,7 +13,7 @@ final class OnvifSoap {
     static final String SOAP="http://www.w3.org/2003/05/soap-envelope", DEVICE="http://www.onvif.org/ver10/device/wsdl", MEDIA="http://www.onvif.org/ver10/media/wsdl", TT="http://www.onvif.org/ver10/schema";
     static final String NS=" xmlns:s=\""+SOAP+"\" xmlns:tds=\""+DEVICE+"\" xmlns:trt=\""+MEDIA+"\" xmlns:tt=\""+TT+"\" xmlns:a=\"http://www.w3.org/2005/08/addressing\"";
     static final String SCOPES="onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/Profile/Streaming onvif://www.onvif.org/hardware/Cep-WebCam";
-    static String scopes(boolean alias){return SCOPES+(alias?" onvif://www.onvif.org/name/Yerel":"");}
+    static String scopes(boolean alias){return SCOPES+" onvif://www.onvif.org/name/MYO-Cep-WebCam";}
     static final String JPEG_CONFIG="encoder-config",AVC_CONFIG="encoder-avc",JPEG_PROFILE="cep-profile",AVC_PROFILE="cep-avc";
     static String esc(String s){return s==null?"":s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;");}
     static Document parse(byte[] data)throws Exception{
@@ -92,8 +92,8 @@ final class OnvifSoap {
         String relates=esc(value(root,"MessageID")),epr="<a:EndpointReference><a:Address>urn:uuid:"+esc(id)+"</a:Address></a:EndpointReference>";
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+SOAP+"\" xmlns:a=\""+addr+"\" xmlns:mex=\""+mex+"\" xmlns:dp=\""+dpws+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\" xmlns:tds=\""+DEVICE+"\" xmlns:trt=\""+MEDIA+"\"><s:Header>"+
             "<a:Action>"+transfer+"/GetResponse</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID><a:RelatesTo>"+relates+"</a:RelatesTo><a:To>"+addr+(modern?"/anonymous":"/role/anonymous")+"</a:To></s:Header><s:Body><mex:Metadata>"+
-            "<mex:MetadataSection Dialect=\""+dpws+"/ThisModel\"><dp:ThisModel><dp:Manufacturer xml:lang=\"tr-TR\">MYO</dp:Manufacturer><dp:Manufacturer xml:lang=\"en-US\">MYO</dp:Manufacturer><dp:ModelName xml:lang=\"en-US\">Cep-WebCam</dp:ModelName><dp:ModelNumber>3.3</dp:ModelNumber></dp:ThisModel></mex:MetadataSection>"+
-            "<mex:MetadataSection Dialect=\""+dpws+"/ThisDevice\"><dp:ThisDevice><dp:FriendlyName xml:lang=\"en-US\">MYO-Cep-WebCam</dp:FriendlyName><dp:FirmwareVersion>3.3</dp:FirmwareVersion><dp:SerialNumber>"+esc(id)+"</dp:SerialNumber></dp:ThisDevice></mex:MetadataSection>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/ThisModel\"><dp:ThisModel><dp:Manufacturer xml:lang=\"tr-TR\">MYO</dp:Manufacturer><dp:Manufacturer xml:lang=\"en-US\">MYO</dp:Manufacturer><dp:ModelName xml:lang=\"en-US\">Cep-WebCam</dp:ModelName><dp:ModelNumber>3.4</dp:ModelNumber></dp:ThisModel></mex:MetadataSection>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/ThisDevice\"><dp:ThisDevice><dp:FriendlyName xml:lang=\"en-US\">MYO-Cep-WebCam</dp:FriendlyName><dp:FirmwareVersion>3.4</dp:FirmwareVersion><dp:SerialNumber>"+esc(id)+"</dp:SerialNumber></dp:ThisDevice></mex:MetadataSection>"+
             "<mex:MetadataSection Dialect=\""+dpws+"/Relationship\"><dp:Relationship Type=\""+dpws+"/host\"><dp:Host>"+epr+"<dp:Types>dn:NetworkVideoTransmitter</dp:Types><dp:ServiceId>urn:uuid:"+esc(id)+"</dp:ServiceId></dp:Host><dp:Hosted><a:EndpointReference><a:Address>"+esc(device)+"</a:Address></a:EndpointReference><dp:Types>tds:Device</dp:Types><dp:ServiceId>urn:myo:cepwebcam:"+esc(id)+":device</dp:ServiceId></dp:Hosted><dp:Hosted><a:EndpointReference><a:Address>"+esc(media)+"</a:Address></a:EndpointReference><dp:Types>trt:Media</dp:Types><dp:ServiceId>urn:myo:cepwebcam:"+esc(id)+":media</dp:ServiceId></dp:Hosted></dp:Relationship></mex:MetadataSection></mex:Metadata></s:Body></s:Envelope>";
     }
     static String envelope(String xml){return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope"+NS+"><s:Body>"+xml+"</s:Body></s:Envelope>";}
@@ -156,7 +156,7 @@ final class OnvifSoap {
         if(DEVICE.equals(ns)){
             p="tds";
             switch(name){
-                case "GetDeviceInformation":a="<tds:Manufacturer>MYO</tds:Manufacturer><tds:Model>Cep-WebCam</tds:Model><tds:FirmwareVersion>3.3</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
+                case "GetDeviceInformation":a="<tds:Manufacturer>MYO</tds:Manufacturer><tds:Model>Cep-WebCam</tds:Model><tds:FirmwareVersion>3.4</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
                 case "GetSystemDateAndTime":a=dateTime();break;
                 case "GetCapabilities":a=capabilities();NodeList categories=op.getElementsByTagNameNS("*","Category");boolean dev=false,med=false;
                     if(categories.getLength()==0){dev=true;med=true;}

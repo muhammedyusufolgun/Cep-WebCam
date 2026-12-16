@@ -9,14 +9,15 @@ final class LocalNetwork {
     final int prefix;
     final String interfaceName;
     final boolean localTest;
-    private LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean localTest){
+    private LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean localTest,boolean systemVerified){
         if((!isPrivate(address)&&!(localTest&&address.isLoopbackAddress()))||prefix<8||prefix>30||
-                (!localTest&&!UsbPolicy.interfaceName(interfaceName)))
+                (!localTest&&!(systemVerified?UsbPolicy.validReportedInterface(interfaceName):UsbPolicy.interfaceName(interfaceName))))
             throw new IllegalArgumentException("Private USB gadget IPv4 subnet required");
         this.address=address;this.prefix=prefix;this.interfaceName=interfaceName;this.localTest=localTest;
     }
-    static LocalNetwork usb(InetAddress address,int prefix,String name){return new LocalNetwork(address,prefix,name,false);}
-    static LocalNetwork loopbackForTest(){return new LocalNetwork(InetAddress.getLoopbackAddress(),8,"lo",true);}
+    static LocalNetwork usb(InetAddress address,int prefix,String name){return new LocalNetwork(address,prefix,name,false,false);}
+    static LocalNetwork reportedUsb(InetAddress address,int prefix,String name){return new LocalNetwork(address,prefix,name,false,true);}
+    static LocalNetwork loopbackForTest(){return new LocalNetwork(InetAddress.getLoopbackAddress(),8,"lo",true,false);}
     static boolean isPrivate(InetAddress a){
         if(!(a instanceof Inet4Address))return false;
         byte[] b=a.getAddress();int x=b[0]&255,y=b[1]&255;

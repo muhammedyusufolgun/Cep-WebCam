@@ -35,8 +35,18 @@ final class NativeCameraServer implements Closeable {
         return !cableRevoked;
     }
     private final java.util.concurrent.atomic.AtomicBoolean announced=new java.util.concurrent.atomic.AtomicBoolean();
-    private boolean discoverable(){return snapshot!=null&&(!soap.avc||hadAvcFrame);}
-    private void announceWhenReady(){if(discovery!=null&&!closed&&discoverable()&&announced.compareAndSet(false,true))announce("Hello");}
+    boolean discoverable(){return announced.get()&&!closed;}
+    // Announce metadata once parameters are set, independent of sensor/encoder startup.
+    void startAdvertisement(){
+        if(closed||!announced.compareAndSet(false,true)||discovery==null)return;
+        thread("onvif-hello",()->{
+            int attempts=0;
+            while(!closed&&cableAllowed()){
+                if(attempts<3||approvedPeer==null){announce("Hello");attempts++;}
+                try{Thread.sleep(attempts<3?400:10000);}catch(InterruptedException ignored){return;}
+            }
+        });
+    }
     final LocalNetwork net;
     final String id,username,password;
     final Trust trust;
@@ -50,17 +60,18 @@ final class NativeCameraServer implements Closeable {
     }}
     final long traceStart=System.nanoTime();
     String diagnostics(){synchronized(trace){
-        return "Yerel kamera v3.3  •  "+videoStatus()+"\n"+String.join("\n",trace);
+        return "Yerel kamera v3.4  •  "+videoStatus()+"\n"+String.join("\n",trace);
     }}
     volatile byte[] snapshot;
     volatile long snapshotTime;
     final DigestAuth httpAuth,rtspAuth;
     final WsUsernameToken wsAuth;
     private long pairUntil;
+    private boolean automaticPair;
     volatile String detail="Windows kamera araması bekleniyor";
     final ServerSocket http,rtsp;
     MulticastSocket discovery;
-    DatagramSocket discoveryReply;
+    MulticastSocket discoveryReply;
     InetAddress group;
     final Set<Socket> sockets=Collections.synchronizedSet(new HashSet<>());
     final ThreadPoolExecutor pool=new ThreadPoolExecutor(0,24,20,TimeUnit.SECONDS,new SynchronousQueue<>());
@@ -77,6 +88,7 @@ final class NativeCameraServer implements Closeable {
     final ArrayDeque<AvcSlot> avcQueue=new ArrayDeque<>();
     long avcNumber;
     volatile boolean hadAvcFrame;
+    boolean avcRequested;
     volatile long lastNetworkFrame,networkFrames,networkPackets;
     final AtomicInteger receiverReports=new AtomicInteger();
     volatile String streamDetail="Görüntü bağlantısı bekleniyor";
@@ -86,22 +98,24 @@ final class NativeCameraServer implements Closeable {
         boolean changed;
         synchronized(frameLock){
             if(epoch!=captureEpoch||closed)return;
-            changed=soap.avc!=avc;soap.avc=avc;
-            if(changed){avcConfig=null;avcQueue.clear();hadAvcFrame=false;frameLock.notifyAll();}
+            changed=avcRequested!=avc;avcRequested=avc;
+            if(changed){soap.avc=false;avcConfig=null;avcQueue.clear();hadAvcFrame=false;frameLock.notifyAll();}
         }
-        if(changed){streamDetail=avc?"H.264 ve MJPEG hazırlanıyor":"MJPEG yayın etkin";note(streamDetail);}announceWhenReady();
+        if(changed){streamDetail=avc?"H.264 hazırlanıyor · MJPEG etkin":"MJPEG yayın etkin";note(streamDetail);}
     }
     private void closeStreams(){synchronized(rtspSockets){for(Socket s:rtspSockets)try{s.close();}catch(IOException ignored){}}}
     void publishAvcConfig(RtpAvc.Config config,long epoch){
-        synchronized(frameLock){if(closed||epoch!=captureEpoch||!soap.avc)return;avcConfig=config;frameLock.notifyAll();}
+        synchronized(frameLock){if(closed||epoch!=captureEpoch||!avcRequested)return;avcConfig=config;frameLock.notifyAll();}
     }
     void publishAvc(RtpAvc next,long epoch){
         synchronized(frameLock){
-            if(closed||epoch!=captureEpoch||!soap.avc||avcConfig==null)return;
+            if(closed||epoch!=captureEpoch||!avcRequested||avcConfig==null)return;
+            // Never tell Windows H264 is available until a decodable IDR exists.
+            if(!hadAvcFrame&&!next.key){keyRequested.set(true);return;}
             avcQueue.addLast(new AvcSlot(++avcNumber,next));while(avcQueue.size()>48)avcQueue.removeFirst();
-            if(!hadAvcFrame)note("H264 ilk kodlanmış kare hazır");hadAvcFrame=true;frameLock.notifyAll();
+            if(!hadAvcFrame){note("H264 ilk kodlanmış kare hazır");streamDetail="H.264 + MJPEG yayın etkin";}
+            hadAvcFrame=true;soap.avc=true;frameLock.notifyAll();
         }
-        announceWhenReady();
     }
     RtpAvc.Config awaitAvcConfig()throws InterruptedException{
         synchronized(frameLock){long until=System.nanoTime()+4_000_000_000L;
@@ -151,7 +165,8 @@ final class NativeCameraServer implements Closeable {
             if(discover)setupDiscovery();
         }catch(IOException|RuntimeException e){try{h.close();}catch(Exception ignored){}try{r.close();}catch(Exception ignored){}if(discovery!=null)discovery.close();if(discoveryReply!=null)discoveryReply.close();throw e;}
         thread("onvif-http",()->accept(http,false));thread("onvif-rtsp",()->accept(rtsp,true));
-        if(discovery!=null)thread("onvif-discovery",this::discover);
+        if(discovery!=null)thread("onvif-discovery",()->discover(discovery));
+        if(discoveryReply!=null)thread("onvif-unicast",()->discover(discoveryReply));
     }
     private void thread(String name,Runnable r){Thread t=new Thread(r,name);t.setDaemon(true);t.start();}
     String baseUrl(){return soap.device;}
@@ -160,7 +175,7 @@ final class NativeCameraServer implements Closeable {
     void setCaptureEpoch(long epoch,int w,int h){
         boolean geometryChanged;
         synchronized(frameLock){
-            captureEpoch=epoch;frame=null;snapshot=null;snapshotTime=0;avcConfig=null;avcQueue.clear();hadAvcFrame=false;generation++;keyRequested.set(true);
+            captureEpoch=epoch;frame=null;snapshot=null;snapshotTime=0;soap.avc=false;avcRequested=false;avcConfig=null;avcQueue.clear();hadAvcFrame=false;generation++;keyRequested.set(true);
             geometryChanged=soap.width!=w||soap.height!=h;soap.width=w;soap.height=h;frameLock.notifyAll();
         }
         if(geometryChanged)closeStreams();
@@ -170,7 +185,6 @@ final class NativeCameraServer implements Closeable {
         try{
             RtpJpeg next=RtpJpeg.parse(data);
             synchronized(frameLock){if(closed||epoch!=captureEpoch)return;soap.width=next.width;soap.height=next.height;if(frame==null)note("MJPEG ilk kare hazır");frame=next;snapshot=data;snapshotTime=System.nanoTime();generation++;frameLock.notifyAll();}
-            announceWhenReady();
         }catch(IOException e){if(epoch==captureEpoch){if(!soap.avc)streamDetail="JPEG kare RTP biçimine uygun değil";note("JPEG kare biçimi geçersiz");}}
     }
     private void setupDiscovery() throws IOException{
@@ -181,8 +195,16 @@ final class NativeCameraServer implements Closeable {
         discovery.setReuseAddress(true);discovery.bind(new InetSocketAddress(DISCOVERY_PORT));
         discovery.setNetworkInterface(nif);discovery.setTimeToLive(1);
         discovery.joinGroup(new InetSocketAddress(group,DISCOVERY_PORT),nif);
-        // Unicast replies always use the selected local IP.
-        discoveryReply=new DatagramSocket(new InetSocketAddress(net.address,0));
+        // Windows firewalls may expect WS-Discovery replies from UDP 3702.
+        // Use USB-IP-specific socket, and receive unicast probes on it too.
+        discoveryReply=new MulticastSocket(null);
+        discoveryReply.setReuseAddress(true);
+        try{discoveryReply.bind(new InetSocketAddress(net.address,DISCOVERY_PORT));}
+        catch(SocketException unavailable){
+            discoveryReply.close();discoveryReply=new MulticastSocket(null);
+            discoveryReply.bind(new InetSocketAddress(net.address,0));
+        }
+        discoveryReply.setNetworkInterface(nif);discoveryReply.setTimeToLive(1);
     }
     static String discoveryMessage(String version,String kind,String relates,String id,String device,long instance,int number){
         return discoveryMessage(version,kind,relates,id,device,instance,number,false);
@@ -190,47 +212,56 @@ final class NativeCameraServer implements Closeable {
     static String discoveryMessage(String version,String kind,String relates,String id,String device,long instance,int number,boolean alias){
         String addr=D09.equals(version)?"http://www.w3.org/2005/08/addressing":"http://schemas.xmlsoap.org/ws/2004/08/addressing";
         String to=D09.equals(version)?addr+"/anonymous":addr+"/role/anonymous";
+        String dpws=D09.equals(version)?OnvifSoap.DPWS_NEW:OnvifSoap.DPWS_OLD;
         boolean probe="ProbeMatches".equals(kind),resolve="ResolveMatches".equals(kind);
         String body="<a:EndpointReference><a:Address>urn:uuid:"+OnvifSoap.esc(id)+"</a:Address></a:EndpointReference>";
-        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device</d:Types><d:Scopes>"+OnvifSoap.scopes(alias)+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>6</d:MetadataVersion>";
+        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device dp:Device</d:Types><d:Scopes>"+OnvifSoap.scopes(alias)+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>7</d:MetadataVersion>";
         if(probe)body="<d:ProbeMatch>"+body+"</d:ProbeMatch>";else if(resolve)body="<d:ResolveMatch>"+body+"</d:ResolveMatch>";
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\""+addr+"\" xmlns:d=\""+version+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\" xmlns:tds=\""+OnvifSoap.DEVICE+"\"><s:Header><a:Action s:mustUnderstand=\"1\">"+version+"/"+kind+"</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID>"+(relates==null?"":"<a:RelatesTo>"+OnvifSoap.esc(relates)+"</a:RelatesTo>")+"<a:To s:mustUnderstand=\"1\">"+(probe||resolve?to:(D09.equals(version)?"urn:docs-oasis-open-org:ws-dd:ns:discovery:2009:01":"urn:schemas-xmlsoap-org:ws:2005:04:discovery"))+"</a:To><d:AppSequence s:mustUnderstand=\"1\" InstanceId=\""+instance+"\" MessageNumber=\""+number+"\"/></s:Header><s:Body><d:"+kind+">"+body+"</d:"+kind+"></s:Body></s:Envelope>";
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\""+addr+"\" xmlns:d=\""+version+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\" xmlns:tds=\""+OnvifSoap.DEVICE+"\" xmlns:dp=\""+dpws+"\"><s:Header><a:Action s:mustUnderstand=\"1\">"+version+"/"+kind+"</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID>"+(relates==null?"":"<a:RelatesTo>"+OnvifSoap.esc(relates)+"</a:RelatesTo>")+"<a:To s:mustUnderstand=\"1\">"+(probe||resolve?to:(D09.equals(version)?"urn:docs-oasis-open-org:ws-dd:ns:discovery:2009:01":"urn:schemas-xmlsoap-org:ws:2005:04:discovery"))+"</a:To><d:AppSequence s:mustUnderstand=\"1\" InstanceId=\""+instance+"\" MessageNumber=\""+number+"\"/></s:Header><s:Body><d:"+kind+">"+body+"</d:"+kind+"></s:Body></s:Envelope>";
     }
     private void announce(String kind){
-        if(discovery==null||discovery.isClosed()||!cableAllowed())return;
-        try{
-            byte[] data=discoveryMessage(D05,kind,null,id,soap.device,instance,messageNumber.incrementAndGet(),soap.alias).getBytes(StandardCharsets.UTF_8);
-            discovery.send(new DatagramPacket(data,data.length,group,DISCOVERY_PORT));
+        if(discoveryReply==null||discoveryReply.isClosed()||!cableAllowed())return;
+        for(String version:new String[]{D05,D09})try{
+            byte[] data=discoveryMessage(version,kind,null,id,soap.device,instance,messageNumber.incrementAndGet(),soap.alias).getBytes(StandardCharsets.UTF_8);
+            discoveryReply.send(new DatagramPacket(data,data.length,group,DISCOVERY_PORT));
         }catch(Exception ignored){}
     }
     static boolean scopeMatches(String scopes,String requested){
         for(String s:scopes.split(" "))if(s.equals(requested)||s.startsWith(requested.endsWith("/")?requested:requested+"/"))return true;
         return false;
     }
-    private void discover(){
+    static String discoveryResponse(byte[] request,String id,String device,long instance,int number,boolean alias)throws Exception{
+        Document d=OnvifSoap.parse(request);
+        Element op=OnvifSoap.operation(d);
+        String kind=op.getLocalName(),version=op.getNamespaceURI();
+        if(!D05.equals(version)&&!D09.equals(version))return null;
+        String message=OnvifSoap.value(d.getDocumentElement(),"MessageID");
+        if(message.isEmpty()||message.length()>200)return null;
+        if("Probe".equals(kind)){
+            String types=OnvifSoap.value(op,"Types");
+            for(String type:types.split("\\s+")){
+                if(type.isEmpty())continue;
+                String local=type.substring(type.lastIndexOf(':')+1);
+                if(!"NetworkVideoTransmitter".equals(local)&&!"Device".equals(local))return null;
+            }
+            for(String scope:OnvifSoap.value(op,"Scopes").split("\\s+"))if(!scope.isEmpty()&&!scopeMatches(OnvifSoap.scopes(alias),scope))return null;
+            return discoveryMessage(version,"ProbeMatches",message,id,device,instance,number,alias);
+        }
+        if("Resolve".equals(kind)&&("urn:uuid:"+id).equals(OnvifSoap.value(op,"Address")))return discoveryMessage(version,"ResolveMatches",message,id,device,instance,number,alias);
+        return null;
+    }
+    private void discover(DatagramSocket receiver){
         byte[] buffer=new byte[16000];
         while(!closed){
             try{
-                DatagramPacket p=new DatagramPacket(buffer,buffer.length);discovery.receive(p);
+                DatagramPacket p=new DatagramPacket(buffer,buffer.length);receiver.receive(p);
                 if(!cableAllowed()||!discoverable()||!net.allows(p.getAddress())||p.getAddress().equals(net.address)||p.getLength()==buffer.length)continue;
-                Document d=OnvifSoap.parse(Arrays.copyOfRange(p.getData(),p.getOffset(),p.getOffset()+p.getLength()));
-                Element root=d.getDocumentElement();
-                Element probe=OnvifSoap.first(root,"Probe"),resolve=OnvifSoap.first(root,"Resolve");
-                Element op=probe!=null?probe:resolve;if(op==null)continue;
-                String version=op.getNamespaceURI();if(!D05.equals(version)&&!D09.equals(version))continue;
-                String message=OnvifSoap.value(root,"MessageID");
-                if(message.isEmpty()||message.length()>200)continue;
-                if(probe!=null){
-                    String types=OnvifSoap.value(probe,"Types");
-                    if(!types.isEmpty()&&!types.contains("NetworkVideoTransmitter")&&!types.contains(":Device")&&!types.equals("Device"))continue;
-                    String scopes=OnvifSoap.value(probe,"Scopes");
-                    boolean matched=true;for(String scope:scopes.split("\\s+"))if(!scope.isEmpty()&&!scopeMatches(OnvifSoap.scopes(soap.alias),scope))matched=false;
-                    if(!matched)continue;
-                }else if(!("urn:uuid:"+id).equals(OnvifSoap.value(resolve,"Address")))continue;
-                byte[] response=discoveryMessage(version,probe!=null?"ProbeMatches":"ResolveMatches",message,id,soap.device,instance,messageNumber.incrementAndGet(),soap.alias).getBytes(StandardCharsets.UTF_8);
-                // Reply only to local requesting IP, avoiding reflection to any supplied XML address.
-                if(!closed&&cableAllowed()&&net.allows(p.getAddress())){discoveryReply.send(new DatagramPacket(response,response.length,p.getAddress(),p.getPort()));note(probe!=null?"WS-Discovery Probe yanıtlandı":"WS-Discovery Resolve yanıtlandı");}
-            }catch(Exception ignored){if(closed)break;}
+                String result=discoveryResponse(Arrays.copyOfRange(p.getData(),p.getOffset(),p.getOffset()+p.getLength()),id,soap.device,instance,messageNumber.incrementAndGet(),soap.alias);
+                if(result==null)continue;
+                byte[] response=result.getBytes(StandardCharsets.UTF_8);
+                // Reply only to the local requesting IP, not supplied XML addresses.
+                if(!closed&&cableAllowed()&&net.allows(p.getAddress())){discoveryReply.send(new DatagramPacket(response,response.length,p.getAddress(),p.getPort()));note("WS-Discovery yanıtlandı");}
+            }catch(Exception ignored){if(closed||receiver.isClosed())break;}
         }
     }
     private void accept(ServerSocket server,boolean isRtsp){
@@ -302,11 +333,18 @@ final class NativeCameraServer implements Closeable {
         while(authFailures.size()>128)authFailures.remove(authFailures.keySet().iterator().next());
     }
     private synchronized void success(InetAddress peer){authFailures.remove(peer);}
-    // The user opens a short window on the phone. No unauthenticated client can claim it.
+    // Opening the foreground camera on a verified cable grants one authenticated peer,
+    // without requiring another tap on the phone after Windows remembers the password.
+    synchronized void armAutomaticPairing(){
+        if(closed||approvedPeer!=null)return;
+        automaticPair=true;detail="Doğrulanmış USB bilgisayarı bekleniyor";
+    }
+    synchronized boolean automaticPairing(){return automaticPair&&!closed&&approvedPeer==null;}
+    // The user opens a short window on the phone to replace a paired computer.
     synchronized void armPairing(){
         if(closed)return;
         if(pending!=null){pending.finish(false);pending=null;}
-        approvedPeer=null;trust.clear();pairUntil=System.nanoTime()+120_000_000_000L;authFailures.clear();
+        approvedPeer=null;automaticPair=false;trust.clear();pairUntil=System.nanoTime()+120_000_000_000L;authFailures.clear();
         detail="2 dakika: doğru hesapla Windows eşleştirmesi bekleniyor";note("Telefon eşleştirme izni açıldı");
         synchronized(rtspSockets){for(Socket socket:rtspSockets)try{socket.close();}catch(IOException ignored){}}
     }
@@ -317,8 +355,8 @@ final class NativeCameraServer implements Closeable {
             if(closed||!cableAllowed()||!net.allows(peer))return false;
             if(peer.equals(approvedPeer))return true;
             if(approvedPeer!=null){detail="Başka bilgisayar kayıtlı. Yeni eşleştirme izni açın.";return false;}
-            if(pairingSeconds()>0){
-                pairUntil=0;approvedPeer=peer;trust.save(peer.getHostAddress());
+            if(automaticPair||pairingSeconds()>0){
+                pairUntil=0;automaticPair=false;approvedPeer=peer;trust.save(peer.getHostAddress());
                 detail="Hesap doğrulandı; bilgisayar eşleşti: "+peer.getHostAddress();note("Kimlik doğrulandı ve telefon eşleştirme izni kullanıldı");return true;
             }
             if(pending!=null){if(!pending.peer.equals(peer))return false;request=pending;}
@@ -399,7 +437,7 @@ final class NativeCameraServer implements Closeable {
             detail="ONVIF yanlış servis";note("ONVIF 400 yanlış servis");httpReply(out,"400 Bad Request","",OnvifSoap.fault("Wrong service"),keep);return;
         }
         // Read-only discovery metadata may be read without credentials, but media/configuration always require auth.
-        boolean metadata=(OnvifSoap.DEVICE.equals(ns)&&Arrays.asList("GetSystemDateAndTime","GetCapabilities","GetServiceCapabilities","GetServices","GetEndpointReference","GetHostname").contains(name))||(OnvifSoap.MEDIA.equals(ns)&&"GetServiceCapabilities".equals(name));
+        boolean metadata=(OnvifSoap.DEVICE.equals(ns)&&Arrays.asList("GetSystemDateAndTime","GetCapabilities","GetServiceCapabilities","GetServices","GetEndpointReference","GetHostname","GetDeviceInformation","GetScopes","GetDiscoveryMode").contains(name))||(OnvifSoap.MEDIA.equals(ns)&&"GetServiceCapabilities".equals(name));
         String authorization=req.h("authorization");
         if(locked(socket.getInetAddress())&&!metadata){detail="Çok fazla hatalı kimlik doğrulama; 30 sn bekleyin";httpReply(out,"429 Too Many Requests","Retry-After: 30\r\n",OnvifSoap.fault("Try again later"),keep);return;}
         boolean digest=false;
@@ -629,7 +667,7 @@ final class NativeCameraServer implements Closeable {
     @Override public void close(){
         if(closed)return;closed=true;
         if(announced.get())announce("Bye");
-        synchronized(this){if(pending!=null)pending.finish(false);approvedPeer=null;pairUntil=0;}
+        synchronized(this){if(pending!=null)pending.finish(false);approvedPeer=null;automaticPair=false;pairUntil=0;}
         try{http.close();}catch(Exception ignored){}try{rtsp.close();}catch(Exception ignored){}
         if(discovery!=null)discovery.close();if(discoveryReply!=null)discoveryReply.close();
         synchronized(sockets){for(Socket s:sockets)try{s.close();}catch(Exception ignored){}sockets.clear();}

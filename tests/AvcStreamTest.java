@@ -37,6 +37,7 @@ public final class AvcStreamTest {
         try{
             camera.setCaptureEpoch(1,320,240);camera.setCodec(1,true);camera.publishAvcConfig(config,1);
             String soap="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:m=\""+OnvifSoap.MEDIA+"\"><s:Body><m:GetProfiles/></s:Body></s:Envelope>";
+            require(!camera.soap.avc,"H264 hidden until actual IDR"); camera.startAdvertisement();require(camera.discoverable(),"early discovery while H264 prepares"); camera.publishAvc(first,1);
             String profiles=camera.soap.response(OnvifSoap.operation(OnvifSoap.parse(soap.getBytes(StandardCharsets.UTF_8))));
             require(profiles.contains("<tt:Encoding>H264</tt:Encoding>")&&profiles.contains("<tt:H264Profile>Baseline</tt:H264Profile>")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>"),"ONVIF concurrent AVC/JPEG profiles");
             String path="/onvif/media_service";
