@@ -63,17 +63,20 @@ export KEY_PASS SIGNING_STORE_PASSWORD
 java -jar "$BT/lib/apksigner.jar" sign --ks "$BUILD/signing.p12" --ks-pass env:SIGNING_STORE_PASSWORD --ks-key-alias "$SIGNING_KEY_ALIAS" --key-pass env:KEY_PASS --out "$BUILD/Cep-WebCam.apk" "$BUILD/aligned.apk"
 java -jar "$BT/lib/apksigner.jar" verify --verbose --print-certs "$BUILD/Cep-WebCam.apk"
 "$BT/zipalign" -c 4 "$BUILD/Cep-WebCam.apk"
+# Check the runtime manifest and app dex contain no legacy transport or network permissions.
+permissions="$("$BT/aapt2" dump permissions "$BUILD/Cep-WebCam.apk")"
+if grep -Eq 'android.permission.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|CHANGE_WIFI_MULTICAST_STATE)' <<<"$permissions"; then
+  echo "Unexpected network permission" >&2; exit 1
+fi
+if unzip -p "$BUILD/Cep-WebCam.apk" classes.dex | grep -aE 'Ltr/olgun/cepwebcam/(NativeCameraServer|LocalCredentials|OnvifSoap|DigestAuth|PairRequest|RtpJpeg|RtpAvc|LocalNetwork|WsUsernameToken|AvcEncoder);' > /dev/null; then
+  echo "Unexpected legacy transport class" >&2; exit 1
+fi
+echo "PASS: APK has no network permission or legacy camera transport classes."
 if [[ -n "${ECJ_JAR:-}" ]]; then
-  java -jar "$ECJ_JAR" -21 -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,CredentialRules,UsbPolicy,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,RtpAvc,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java tests/AvcStreamTest.java
+  java -jar "$ECJ_JAR" -21 -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,UsbPolicy}.java tests/CoreTest.java
 else
-  javac -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,CredentialRules,UsbPolicy,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,RtpAvc,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java tests/AvcStreamTest.java
+  javac -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,UsbPolicy}.java tests/CoreTest.java
 fi
 java -cp "$BUILD/test" tr.olgun.cepwebcam.CoreTest
-java -Djava.awt.headless=true -cp "$BUILD/test" tr.olgun.cepwebcam.NativeCameraTest
-if command -v ffmpeg >/dev/null 2>&1; then
-  java -Djava.awt.headless=true -cp "$BUILD/test" tr.olgun.cepwebcam.AvcStreamTest "$BUILD/avctest"
-else
-  echo "FFmpeg unavailable — decoder integration test skipped."
-fi
 sha256sum "$BUILD/Cep-WebCam.apk" > "$BUILD/Cep-WebCam.apk.sha256"
 rm -f "$BUILD/signing.p12"

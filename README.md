@@ -1,36 +1,34 @@
-# Cep WebCam 3.1 — USB webcam
+# Cep WebCam 3.2 — Type-C tak ve çalıştır
 
 **Cep-WebCam.apk** · Muhammed Yusuf OLGUN
 
-3.1 sürümü tek ekran ve otomatik bağlantı algılama kullanır. UVC/ONVIF bağlantı türü seçicisi kaldırılmıştır. USB-C ↔ USB-C veya USB-C ↔ USB-A **veri aktarabilen** kablo kullanın. USB konnektörü tek başına kamera desteği veya veri aktarımı garantisi değildir.
+Bu sürüm yalnızca Android'in yerleşik USB web kamerası işlevine göre tasarlanmıştır. Eski ONVIF/RTSP, USB ağ paylaşımı, Wi-Fi, eşleşme, kullanıcı adı, parola ve bağlantı günlüğü altyapısı kaynak koddan ve APK'dan kaldırıldı. İnternet ve ağ durumu izinleri yoktur. Yükseltmede eski bağlantı bilgileri ve ilgili Android Keystore anahtarı uygulamanın özel alanından temizlenir; yerel görüntü tercihleri korunur.
 
-## Kullanım
+## Type-C bağlantısı
 
-1. Cep WebCam'i açın, gerekirse kamera iznini verin. Uygulama yerel önizlemeyi açar.
-2. Telefonu güvenilir Windows bilgisayara USB veri kablosuyla bağlayın. Android'in etkin USB işlevi otomatik izlenir.
-3. Cihazın Android USB tercihlerinde **Web kamerası** etkinse, uygulama kendi kamerasını kapatıp sistem kamerasına bırakır. Windows, uyumlu USB web kameralarını kendi sürücüsü ile tanır. Windows Kamera uygulamasında telefonun kamerasını seçin. USB kamera işlevini normal APK otomatik etkinleştiremez; gerekiyorsa USB bildirimi veya USB ayarları düğmesi üzerinden sistem seçeneğini açın.
-4. Üretici sistem USB kamera özelliğini sunmuyorsa **Bağlantı yardımı** bölümünden USB bağlantı paylaşımı ayarlarına ulaşın. Telefonda Wi-Fi, mobil veri, VPN ve diğer internet bağlantılarını kapatın; USB veri bağlantı paylaşımını açın. Uygulama yalnızca Android'in doğrulanmış çevrimdışı USB kablolu ağını otomatik algılayarak yerel kamera yayını hazırlar. Windows 11'de Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara ile MYO-Cep-WebCam'i ekleyin, telefondaki hesap ve telefon iznini kullanın. Bu yöntem Windows ONVIF ağ kamerasıdır; Windows eşleştirmesi hâlâ gereklidir ve fiziksel önizleme sorunu devam edebilir. Android çevrimdışı USB paylaşımına izin vermezse uygulama yayın başlatmaz.
+1. Güvenilir Windows bilgisayara USB-C ↔ USB-C veya USB-C ↔ USB-A **veri aktarabilen** kabloyla bağlanın. Sadece şarj kablosu çalışmaz.
+2. Telefon yerleşik USB kamera modundaysa Windows, UVC cihazını yerleşik USB video sınıf sürücüsüyle otomatik tanır. Android USB kamera işlevi etkin değilse uygulama kablonun takıldığını algılayıp bir defa Android USB ayarlarını açmayı dener; sistem izin vermiyorsa USB bildiriminden Web kamerasını etkinleştirin. Otomatik yönlendirme yalnız ön planda ve telefon önizlemesi bırakıldıktan sonra yapılır.
+3. Windows Kamera uygulamasını açıp **Kamera değiştir** düğmesinden telefonun kamerasını seçin. Windows 11 Ayarlar → Bluetooth ve cihazlar → Kameralar → Bağlı kameralar altında görünebilir. Ağ kamerası araması, parola, IP adresi ve ek bilgisayar yazılımı gerekmez. Eski ağ kamerası kaydı Windows'ta kalmışsa kullanıcı tarafından kaldırılabilir.
+4. USB kamera görünmüyorsa farklı bir veri kablosu veya USB portu deneyin. USB bildiriminden Web kamerası seçeneğini kontrol edin. Bu seçenek üretici tarafından sunulmuyorsa stok Android'e yüklenen normal APK'nın telefonu USB kamera olarak tanıtması mümkün değildir. Üretici destekli sistem güncellemesi veya USB webcam özelliği olan cihaz gerekir.
+5. İşiniz bitince USB kablosunu çıkarın veya Android USB tercihlerinden Web kamerasını kapatın.
 
-## Görüntü
+## Windows ve Android sınırları
 
-- Ortalanmış başlık ve kısa USB bağlantı açıklaması; durum gösterimi gerçek USB işlevine bağlıdır.
-- Kablo olmadan da yerel önizleme, canlı çözünürlük/FPS bilgisi. Önizleme tek dokunuş veya çift dokunuşla tam ekran; yeniden dokunarak ya da geri işlemiyle küçültme. Aynı çekim oturumu korunur.
-- Ön/arka, dikey/yatay (480p uyumluluk seçeneğinde 640×480 veya 480×640), ayna, 90° döndürme, HD (uyumluluk seçeneği kapalıyken).
-- Normal, sadece kişi (siyah arka plan), resimli arka plan ve siyah beyaz efektler. Kişi ayrımı çevrimdışı, telefondaki paketlenmiş modelle gerçekleştirilir; model hata verirse çerçeve siyah olur. Kişi maskesi kusursuz değildir.
-- Görüntü ayarları yerel önizlemeye ve uygulamanın USB kablolu ağ yayınına uygulanır. Android sistem USB kamera servisi etkinse uygulama sensörü serbest bırakır; sistemin kendi önizleme ve desteklediği kamera seçenekleri kullanılır. Cep WebCam, doğrudan UVC görüntüsünü, adını/parolasını veya özel efektlerini değiştiremez.
-- USB kamera kapatma: Android USB tercihinden Web kamerasını kapatın veya kabloyu çıkarın. Uygulamadan çıkmak sistemin kamerasını mutlaka durdurmaz.
-
-## Güvenlik
-
-Wi-Fi veya mobil ağ üzerinden yayın yoktur. Kamera önizlemesi yereldir; ağ portları ancak yapılandırılmış USB RNDIS/NCM işlevi, tek bir bilinen USB gadget arayüzü ve özel IPv4, internet/VPN kapalı koşullarda açılır. Kablo veya çevrimdışı güvenlik koşulu değişirse yayın kapatılır; yalnızca yerel önizleme sürer. Android UVC etkin olduğunda uygulama ağ servisini ve kendi kamera çekimini kapatır. Her yeni kablolu ağ oturumunda yeni telefon izni gerekir; IP adresi tekrar kullanılsa bile eski bilgisayar izni devredilmez. Ağ modunda Digest/WS-Security doğrulaması ve yalnızca onaylanan bilgisayara gönderim; video uçtan uca şifrelenmez. Bulut, telemetri, dış sunucu, root, ADB veya PC istemcisi kullanılmaz. PC'nin görüntüyü sonradan aktarması uygulamanın denetiminde değildir.
-
-## Teknik sınır
-
-Android'in doğrudan USB web kamerası (UVC) üretici işletim sisteminde etkinleştirilen bir USB gadget ve sistem hizmetidir. Normal APK sistem USB işlevini kendi başına değiştiremez veya başka hizmetin kamera karelerini değiştiremez; Galaxy Z Flip7 desteği cihaz üzerinde doğrulanmalıdır. Windows'un UVC sürücüsü yerleşiktir. Uygulamanın otomatik algılaması USB işlevinin hazır olduğunu gösterir, Windows'un video aldığı anlamına gelmez. Kablolu ağ yöntemi fiziksel Windows testine tabidir.
+Android USB kamera (UVC) desteği işletim sistemi, üretici Gadget HAL ve çekirdeği tarafından sağlanır. Android 14+ olması tek başına yeterli değildir. Normal APK sistem USB işlevini zorla değiştiremez, USB ürün adı/kimliğini belirleyemez veya sistemin video akışına kendi efektlerini enjekte edemez. Windows kamera listesinde gerçek **harici USB kamera** olarak tanınır; bilgisayarın fiziksel entegre kamera kimliği veya varsayılan cihaz seçimi bu APK tarafından değiştirilemez. Android USB durumunun hazır olması Windows'un önizleme aldığını doğrulamaz; fiziksel Galaxy Z Flip7 ve Windows donanım testi ayrıdır.
 
 - https://source.android.com/docs/core/camera/webcam
 - https://learn.microsoft.com/windows-hardware/drivers/stream/usb-video-class-driver-overview
 
-## Derleme
+## Telefon önizlemesi
 
-`bash scripts/build-apk.sh` (Android SDK 35, Java 17). APK ve SHA-256 `out/` altında; GitHub Actions sonucu paketler. Kalıcı yayın imzası yoksa yeni test anahtarı üretilir, eski APK kaldırılıp kurulması gerekebilir. Testler USB politika, maske/siyah beyaz, kimlik doğrulama, RTSP ve FFmpeg kare çözmeyi kontrol eder. Android/Windows fiziksel USB bağlantısı ayrıca sınanmalıdır.
+Kablo bağlı değilken yerel görüntü, ön/arka kamera, dikey/yatay, 480p/720p/1080p, ayna, 90° döndürme, normal/sadece kişi/resimli arka plan/siyah-beyaz efektler ve dokunarak tam ekran kullanılır. Bunlar yalnızca telefon önizlemesi için geçerlidir. Kamera görüntüleri kaydedilmez. Seçilen arka plan resmi cihazda saklanır; kişi ayrımı cihazda çevrimdışıdır ve hata halinde siyah kare gösterir.
+
+Fiziksel veri bağlantısı algılandığında uygulama kamera sensörünü bırakır ve Android sistem kamera servisine öncelik verir. USB bağlantısı sırasında önizleme efektleri gizlenir ve sistem kamera bildirimi kullanılır. Geçici USB yeniden tanımlamasında tekrar kamera açma ve ayar ekranını tekrar tekrar gösterme önlenir. USB durumu bildirilmiyorsa hazır gösterilmez; telefon önizlemesi kullanıcı tarafından açılabilir. Uygulamanın kapatılması Android USB kamera servisini tek başına kapatmayabilir.
+
+## Güvenlik
+
+Uygulama internet ve ağ erişim izni istemez, herhangi bir sunucu veya ağ portu açmaz; bulut, dış sunucu, telemetri, şifreli veya şifresiz IP kamera yayını yoktur. Bilgisayara yalnız Android'in yerleşik fiziksel USB kamera yolu üzerinden kamera görüntüsü ulaşabilir. Windows'un görüntüyü sonradan kaydetmesi veya aktarması uygulamanın denetiminde değildir. Root, USB hata ayıklama veya üçüncü taraf bilgisayar sürücüsü kurulumu istenmez.
+
+## Derleme ve doğrulama
+
+`bash scripts/build-apk.sh` (Android SDK 35 ve Java 17). Çıktı `out/Cep-WebCam.apk` ve SHA-256; GitHub Actions APK paketini oluşturur. APK manifesti ve DEX eski ağ izinleri/sınıfları açısından denetlenir. USB bağlantı durumları, kamera bırakma, bir defalık sistem ayarı yönlendirmesi, geçici yeniden tanımlama, görüntü dönüşümleri ve maske birim testleri çalıştırılır. Gerçek donanım USB enumerasyonu ve Windows Kamera önizlemesi ancak fiziksel cihazda doğrulanabilir. Kalıcı yayın imzası yoksa eski APK'yı kaldırıp temiz kurulum yapmak gerekebilir.
