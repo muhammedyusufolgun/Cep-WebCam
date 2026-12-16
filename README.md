@@ -1,74 +1,42 @@
-# Cep WebCam 2.5 — Windows yerleşik ağ kamerası
+# Cep WebCam 3.0 — USB kablolu bilgisayar kamerası
 
-Android telefonu ev Wi-Fi ağı üzerinden Windows 11 bilgisayara yerel bir ONVIF ağ kamerası olarak sunar. **OBS, bilgisayar istemcisi, tarayıcı veya harici sunucu gerekmez.** Bu, ONVIF Profile S yönelimli H.264/MJPEG kamera uygulamasıdır; resmi ONVIF uyumluluk sertifikası yoktur ve gerçek Windows/Android eşleşmesi henüz fiziksel cihazda test edilmemiştir.
+**Cep-WebCam.apk** | Muhammed Yusuf OLGUN
 
-## İlk bağlantı (Windows 11)
+3.0 sürümü eski Wi-Fi/hotspot yayınını kaldırır. İki ayrı ve birbirine otomatik geçmeyen USB yöntemi bulunur. Telefon ve Windows bilgisayar arasında bulut servisi, dış sunucu, telemetri veya harici kamera istemcisi kullanılmaz.
 
-1. Telefonu ve bilgisayarı aynı WPA2/WPA3 korumalı ev Wi-Fi ağına bağlayın.
-2. Cep WebCam'i açın ve kamera iznini verin; uygulama açıkken kamera otomatik hazırlanır.
-3. Telefonda **Windows eşleştirmesine izin ver** düğmesine basın. Ardından iki dakika içinde bilgisayarda **Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara** bölümünden **MYO-Cep-WebCam** kamerasını bulun.
-4. Varsayılan kullanıcı adı **cep**, parola telefonda üretilir. **Kullanıcı adı / parola düzenle** düğmesiyle kendi hesabınızı belirleyin.
-5. İki dakikalık izin süresinde yalnız doğru hesapla ilk yerel bilgisayar eşleşir; telefon ekranında onaylanan IP ve işlem durumu görünür. İzin süresi dışında gelen doğru hesap için telefon onayı gerekir.
-6. Windows Kamera veya ilgili kamera uygulamasında MYO-Cep-WebCam kamerasını seçin.
+## 1. Doğrudan USB kamera (UVC) — varsayılan
 
-Windows, güvenlik nedeniyle yerleşik ayarlardan ilk eşleştirmeyi kullanıcıya bırakır. Sonraki kullanımda kamera kimliği, parola (Android Keystore ile şifreli) ve aynı özel ağdaki onaylı IP korunur. Windows'ta kamera kaydı ve DHCP adresleri değişmezse tekrar eşleştirme gerekmemesi amaçlanmıştır. IP/ağ değişirse telefon onayı veya Windows'ta yeniden ekleme gerekebilir. Windows'un kamera ekleme işlemi veya herhangi bir bilgisayar uygulamasını uzaktan otomatik başlatma yapılmaz.
+1. Telefonu veri aktarabilen USB kablosuyla güvenilir Windows bilgisayara bağlayın.
+2. Cep WebCam uygulamasında **USB kamera (UVC)** seçeneğini kullanın.
+3. Android’in USB bildirimine dokunun veya uygulamadaki **Android USB ayarlarını aç** düğmesini kullanın. USB tercihleri içinden **Webcam / Web kamerası** işlevini seçin.
+4. Windows Kamera uygulamasını açıp cihazın USB kamerasını seçin. Kameralar altında eski ONVIF kayıtlarını kaldırabilirsiniz; UVC için ağ kamerası araması yapılmaz.
 
-Uygulama ön planda açıldığında otomatik başlar; kapatıldığında veya ağ değiştiğinde durur. İstenirse yayın durdurulabilir. Mobil erişim noktası yalnızca elle seçilir; mobil operatör ağı üzerinden uzaktan erişim yoktur.
+Android 14 ve üstü için UVC desteği üretici tarafından cihazın işletim sistemi, Gadget HAL ve USB çekirdeğinde etkinleştirilmiş olmalıdır. Normal bir APK, bu sistem işlevini etkinleştiremez, USB tanımlayıcılarını değiştiremez veya kendi kamera karelerini UVC hattına enjekte edemez. Uygulama sistem ayarlarına yönlendirir ve Android USB durumunu gösterir; **UVC etkin** durumu, Windows'ta kare alındığını tek başına kanıtlamaz. Windows UVC uyumlu cihazlar için yerleşik Usbvideo.sys sürücüsünü kullanır. UVC sistem kamera kontrolünden ön/arka kamera seçilir; cihaz adı, çözünürlük/yön, önizleme işlevleri üreticiye bağlıdır. Cep WebCam ayarları, kullanıcı adı/parola ve özel arka plan UVC görüntüsünü değiştiremez. UVC'yi durdurmak için Android USB tercihinden Webcam'i kapatın veya kabloyu çıkarın; Cep WebCam uygulamasından çıkmak sistem yayınını mutlaka durdurmaz.
 
-## 2.5 — Windows şifre ekranı ve önizleme
+- Android UVC altyapısı: https://source.android.com/docs/core/camera/webcam
+- Windows UVC sürücüsü: https://learn.microsoft.com/windows-hardware/drivers/stream/usb-video-class-driver-overview
 
-- ONVIF erişim sınıfları ayrıldı. GetDeviceInformation, GetScopes ve GetDiscoveryMode artık HTTP Digest veya geçerli WS-Security hesabı ve telefon izni gerektirir. GetSystemDateAndTime, GetCapabilities, GetServices, GetHostname, GetEndpointReference ve iki servisin GetServiceCapabilities çağrıları keşif için açıktır; görüntü veya hesap bilgisi içermez.
-- Windows bağlantı ön kontrolünde HTTP GET/HEAD için 401 Digest isteği; doğru yanıt yalnızca kimlik doğrulamasını gösterir, eşleşme veya görüntü izni vermez. Eski veya tekrar kullanılan doğru Digest yanıtı yeniden doğrulama için yeni nonce ile reddedilir; replay kabul edilmez.
-- Varsayılan Windows uyumluluk modu: **640×480 yatay MJPEG, 15 FPS**. Kapatarak kaydedilmiş HD/H.264 ve dikey/yatay seçeneklerine dönülür. Bu değişiklikte, eski Windows profilinin temizlenebilmesi için 2.5'e geçişte cihaz kimliği yeniden oluşturulur; kullanıcı adı ve parola korunur. Windows eski kayıt kaldırılmalıdır.
-- WSD metadata servis adresleri, seçili GetCapabilities kategorisi, RTSP kontrol yolu ve UDP Transport yanıtı iyileştirildi. İsteğe bağlı standart ONVIF keşif ek adı Yerel; tek ad varsayılan olarak korunur.
-- Bağlantı günlüğüne parola ekranı ön kontrolü, HTTP TCP ve eşleştirme olayları eklendi. Günlük kopyalama isteğe bağlıdır; parola, kullanıcı adı veya görüntü içermez. Uygulama internete veri göndermez.
-- Yerel protokol ve gerçek FFmpeg çözme testleri geçer; fiziksel Windows önizleme sonucu ve resmi ONVIF sertifikası doğrulanmış değildir.
+## 2. USB kablolu ağ (ONVIF) — isteğe bağlı
 
-## 2.4 — Windows profil ve bağlantı onarımı
+Webcam seçeneği olmayan cihazlar için, aynı kablo üzerinde Android'in USB bağlantı paylaşımından oluşturulan RNDIS/NCM yerel IP ağı kullanılır. Bu, gerçek UVC değil, Windows 11 yerleşik ONVIF ağ kamerasıdır; önceki eşleştirme problemi fiziksel Windows cihazında hâlâ ortaya çıkabilir.
 
-- Cihaz adı **MYO-Cep-WebCam**; tek ad modu varsayılan olarak keşif takma adını göndermez. Windows'un parantez oluşturmasını uygulama doğrudan kontrol edemez. ONVIF standardı name scope öngördüğünden, keşif sorununda “Standart ONVIF ek adı (uyumluluk)” seçeneği açılabilir; bu seçenek Windows'ta parantezli ad gösterebilir.
-- Windows'a bir adet sabit MJPEG profili ve kodlayıcı etkinse ayrıca H.264 Baseline profili sunulur. Her ikisi farklı sabit RTSP URI'leri ve ayrı video encoder tokenları kullanır; Windows kendi profilini oluşturabilir. MJPEG her zaman hazır tutulur. Kodlayıcı başlayamazsa H.264 profili kaldırılır, MJPEG devam eder. Eski /live yolu geçiş için korunur.
-- Kimlik doğrulamalı anlık JPEG; RTP-Info zaman damgası işaretsiz 32 bit, SDP mutlak track URI, ONVIF encoder seçeneklerinde bitrate aralığı, doğru kaynak/encoder kullanım sayıları.
-- Bağlantı günlüğü yalnızca cihazda: ONVIF işlem adları, HTTP durum kodları, RTSP DESCRIBE/SETUP/PLAY, ilk video karesi, RTCP alıcı raporları. Görüntü, kullanıcı adı ve parola günlüğe yazılmaz. Bir önceki yayın oturumunun son 64 kayıt satırı cihazda tutulur.
-- İlk 2.4 açılışında yeni cihaz kimliği atanır ve eski Windows profil/izin kayıtları temizlenir. Telefon kullanıcı adı/parola korunur. Windows'taki eski kamera kaydını kaldırıp tekrar eklemek gerekir.
-- Yerel testlerde gerçek FFmpeg istemcisiyle iki ayrı kimlik doğrulamalı RTSP/RTP UDP profilinin video kareleri çözülür; RTCP geri bildirimi, şifresiz anlık görüntü engeli ve üçüncü taraf hedef engeli de test edilir. Fiziksel Windows/Android cihaz testi ve resmi ONVIF sertifikasyonu yapılmamıştır.
+1. Telefonda **Wi-Fi ve mobil veriyi kapatın**, diğer internet/VPN bağlantılarını ayırın. Bu güvenlik koşulu sağlanmadan yayın başlamaz. Gerekirse uçak modu ve kapalı Wi-Fi ile deneyin. Üretici çevrimdışı USB paylaşımına izin vermiyorsa uygulama yayın yapmaz; mobil veriyi açarak güvenlik kontrolünü atlamayın.
+2. Veri kablosunu takın; Galaxy cihazlarda Ayarlar → Bağlantılar → Mobil Erişim Noktası ve İnternet Paylaşımı → USB bağlantısı/USB internet paylaşımı. USB ayarları düğmesi sistem ayarlarına yönlendirir.
+3. Cep WebCam'de **USB kablolu ağ (ONVIF)** seçin. Uygulama, Android'in yapılandırılmış RNDIS/NCM gadget işlevi ve tek bir uygun USB özel IPv4 arayüzü bildirmesi halinde kamera izni ister ve yayın hazırlar. IP adresi ve durum gösterilir.
+4. Windows'ta önceden eklenmiş eski kamerayı kaldırın. Telefonda **Windows eşleştirmesine izin ver** düğmesine basın. Windows 11 Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara. MYO-Cep-WebCam'i seçin ve telefonda belirlenen kullanıcı adı/parolayı girin. Windows'un yerleşik ağ kamera eşleştirmesi gereklidir. Windows USB ağ bağdaştırıcısını otomatik tanıyamazsa yöntem çalışmaz.
+5. Kamera uygulamasında görüntüyü sınayın. Sorun olursa Cep WebCam → Bağlantı günlüğü → Günlüğü kopyala. Parola, kullanıcı adı veya kamera görüntüsü günlüğe kaydedilmez.
 
-## 2.2 eşleştirme ve bağlantı düzeltmeleri
+USB kablolu ağ modunda ön/arka kamera, dikey/yatay, HD veya Windows uyumluluk modu (640×480 MJPEG, 15 FPS), H.264, ayna, 90° döndürme, çevrimdışı kişi ayrımı ve yerel resim arka planı; çift dokunuşla tam ekran önizleme korunur. Yön ve kalite ayarları için uyumluluk modunu kapatın. Kişi ayrımı hatalı olabilir; çok hassas ortamlarda fiziksel arka plan kullanın. Windows kendi kamera adını/parantezini biçimlendirebilir.
 
-- HTTP Digest kimlik doğrulaması, WinHTTP önbelleğindeki eski nonce, paralel nonce sayacı, eski Digest biçimi ve mutlak/göreli yerel URI desteği. ONVIF WS-Security UsernameToken PasswordDigest, zaman damgası ve nonce tekrar denetimi de eklendi. Düz metin PasswordText ve Basic doğrulama kabul edilmez.
-- HTTP/1.1 kalıcı bağlantı, Expect: 100-continue ve parça aktarımı; cihaz servis özelliğinde doğru `HttpDigest` ve `UsernameToken` tanıtımı.
-- Eşleştirmeden önce telefonda açılan iki dakikalık, tek bilgisayarlı izin penceresi Windows'un bekleme süresine takılmadan çalışır. Süre dışında aynı bilgisayardan gelen paralel istekler aynı telefon onayını bekler.
-- Windows tarafından oluşturulan ONVIF medya profilleri uygulama özel alanında saklanır. **Eşleşmeyi sıfırla** eski cihaz iznini ve profil kataloğunu temizler; kullanıcı adı ve parola korunur.
-- Bağlantı alanında parolayı veya güvenlik belirtecini kaydetmeden son yerel işlem durumu gösterilir.
-- Önizlemeye **çift dokunarak tam ekran** açılır; ikinci çift dokunma ya da Android geri işlemiyle küçük önizlemeye dönülür. Kamera ve Windows bağlantısı yeniden başlatılmaz; görüntünün en-boy oranı korunur.
-- Önceki başarısız/önbellekte kalmış Windows kamera kaydını kaldırıp yeniden eşleştirin. WS-Security için iki cihazın otomatik tarih/saat ayarları doğru olmalıdır.
+## Güvenlik
 
-## Kamera ve görüntü ayarları (2.2)
-
-- Windows ONVIF cihaz üreticisi **MYO**, model **Cep-WebCam**, WS-Transfer cihaz tanıtımı **MYO-Cep-WebCam**. Windows önceki UNKNOWN adını önbellekten gösterebilir; eski kamerayı kaldırıp tekrar ekleyin.
-- Kullanıcı adı (3–32 ASCII harf/rakam, nokta, tire veya alt çizgi) ve parola (12–64 yazdırılabilir ASCII karakter; harf ve rakam içermeli) uygulamadan düzenlenebilir. Hesap değişince önceki bilgisayar izni iptal edilir. Windows'ta yeni hesapla tekrar eşleştirin.
-- Ön ve arka kamera yayın açıkken seçilebilir; eski Camera2 oturumu kapatılıp yeni sensör açılır.
-- **Dikey / Yatay** gerçek yayın boyutunu değiştirir; 480p, 720p ve 1080p seçenekleri, ayna ve 90° döndürme vardır. Görüntü en-boy oranını koruyarak ortadan kırpılır. Yön veya çözünürlük değişince Windows kamera akışını yeniden açmak gerekebilir.
-- **Normal**, **Sadece kişi** (arka plan siyah) ve **Resimli arka plan**. Yerel dosya seçicisinden resim seçilebilir. Kamera kareleri kaydedilmez; yalnızca seçilen arka plan resmi uygulamanın özel dosya alanında saklanır.
-- MediaPipe Selfie Segmenter modeli ve LiteRT 1.4.1 APK içinde paketlenir, tamamen çevrimdışı CPU ile çalışır. Gizlilik modu başarısız olursa ham görüntü değil siyah kare yayınlanır. Maskenin kişi ve arka planı yanlış ayırabileceğini, birden fazla kişiyi içerebileceğini unutmayın; hassas ortamlarda fiziksel perde kullanın. İşlem hızı cihaz ve çözünürlüğe bağlıdır.
-
-## Gizlilik
-
-- Bağlantı yalnızca seçilen özel IPv4 Wi-Fi/hotspot adresi ve aynı alt ağ ile sınırlıdır. Dış sunucu, bulut, telemetri, reklam, görüntü kaydı, port yönlendirme, VPN veya WAN bağlantısı yoktur.
-- WS-Discovery multicast yalnızca yerel ağda kamera adı ve yerel servis adresini duyurur (TTL 1); kamera görüntüsü multicast olarak gönderilmez.
-- Video yalnızca doğru Digest veya WS-Security doğrulaması ve telefonun açık onayından sonra, onaylanan bilgisayarın IP adresine unicast RTP/UDP veya RTSP/TCP olarak gönderilir. İstemciden gelen farklı hedef adresler reddedilir.
-- Windows yerleşik ONVIF desteği TLS kullanmadığından RTP video uçtan uca şifrelenmez. Güvenilir, parola korumalı Wi-Fi kullanın. Digest parolayı düz metin olarak yollamaz, ancak video ağ dinlemesine karşı kendi başına gizlilik sağlamaz. Bilgisayarın veya yönlendiricinin görüntüyü sonradan aktarması uygulamanın denetiminde değildir.
-- Kamera kareleri telefonda depolanmaz, uygulama ekran görüntüsü almayı engeller ve arka plana geçince yayın kapanır.
-- Uygulama mikrofon verisi göndermez. Karelerin işlenmesi ve arka plan ayrımı telefonda gerçekleşir. Model kütüphanesi çalışma sırasında ağdan herhangi bir içerik indirmez.
-
-**Windows desteği:** https://learn.microsoft.com/windows-hardware/drivers/stream/network-cameras
+- UVC modunda Cep-WebCam ağ servisi açmaz, kamera izni istemez ve görüntüyü Android sistemi yönetir. Yalnız güvenilen fiziksel bilgisayara bağlayın.
+- USB ağ modu yalnızca yapılandırılmış USB RNDIS/NCM, bilinen USB gadget adı (rndis0, usb0, ncm0 gibi), özel IPv4 ve çevrimdışı koşullarda sunucu açar. Wi-Fi, hotspot, mobil ağ, VPN, normal Ethernet veya belirsiz arayüze geçmez. Radyo durumu ve USB durum değişikliği izlenir; ayrılma, çevrimiçi olma veya arayüz değişiminde kamera kapanır. Arka plana geçince ağ yayını kesilir.
+- HTTP Digest/WS-Security doğrulaması, tek bilgisayar izni ve yalnız aynı USB alt ağındaki onaylı hedefe RTSP/RTP. Her yeni USB yayın oturumunda telefon onayı gerekir; aynı DHCP IP'sine sahip başka bir bilgisayara eski izin aktarılmaz. Parola güvenli Android Keystore alanında saklanır. ONVIF videonun kendisi TLS ile şifrelenmez; fiziksel kablolu bağlantı ve güvenilir bilgisayar kullanın.
+- Uygulama dış sunucuya veri göndermez; USB paylaşımının işletim sistemi seviyesindeki diğer trafik akışını veya Windows'un daha sonra görüntüyü dışarı aktarmasını kontrol edemez. UVC modunda cihaz üreticisi sistem davranışını belirler. Güvenlik nedeniyle mobil veri/Wi-Fi açıldığında USB ağ yayını durdurulur.
+- USB hata ayıklama, root, sistem güvenliğini kapatma veya PC'ye ek istemci kurulumu gerekmez.
 
 ## Derleme ve test
 
-GitHub Actions → Cep WebCam APK → son başarılı çalıştırma → Cep-WebCam artifact. ZIP dosyası `Cep-WebCam.apk` içerir.
-
-JDK 17+, Android SDK 35 ve build-tools 35.0.0 ile `bash scripts/build-apk.sh`. Model ve LiteRT yalnızca derleme sırasında sabit SHA-256 doğrulamasıyla alınır; kullanıcı verisi gönderilmez. Model ve kütüphane lisansları için MODEL-NOTICE.txt dosyasına bakın.
-
-Testler: özel ağ ve hotspot sınırları, YUV döndürme ve kırpma, kişi maskesi ve hatada siyah çıktı, HTTP Digest (eski biçim, mutlak URI ve tekrar koruması), WS-Security PasswordDigest (yanlış parola, zaman damgası, nonce tekrar engeli), HTTP kalıcı bağlantı ve Expect 100, paralel eşleşme, iki dakikalık izin, profil saklama, eski kamera karesi iptali, WS-Discovery ve MYO WS-Transfer XML, SOAP, telefon eşleşme onayı, JPEG RTP paketleme, RTSP ve yerel UDP aktarımı. Windows işletim sistemiyle fiziksel uçtan uca uyumluluk testi ayrıca gerekir.
-
-CI varsayılanında geçici APK imza anahtarı kullanılır; kalıcı imza için SIGNING_KEYSTORE_BASE64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS ve gerekirse SIGNING_KEY_PASSWORD Actions secrets bilgileri tanımlanmalıdır. Özel anahtarı kaynak depoya eklemeyin.
+`bash scripts/build-apk.sh` (Android SDK 35 ve Java 17). Çıktı: `out/Cep-WebCam.apk` ve SHA-256. GitHub Actions aynı APK'yı derler. Kalıcı imzalama anahtarı yapılandırılmamışsa test imzası yeni oluşturulur; eski APK kaldırılarak temiz kurulum gerekebilir.
+USB politika birim testleri (UVC durumu, RNDIS/NCM, çevrimdışı zorunluluğu, kablo ayrılma, arayüz engeli), Digest/WS-Security/RTP/ONVIF yerel protokol testleri ve FFmpeg video çözme testleri çalıştırılır. Farklı Android üretici yazılımlarındaki gerçek USB gadget durumu ve Windows UVC/ONVIF önizlemesi fiziksel cihazda ayrıca doğrulanmalıdır.

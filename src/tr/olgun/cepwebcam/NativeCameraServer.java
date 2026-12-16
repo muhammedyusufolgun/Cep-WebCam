@@ -149,7 +149,7 @@ final class NativeCameraServer implements Closeable {
     }
     private void setupDiscovery() throws IOException{
         NetworkInterface nif=NetworkInterface.getByName(net.interfaceName);
-        if(nif==null||!nif.isUp())throw new IOException("Selected Wi-Fi interface unavailable");
+        if(nif==null||!nif.isUp())throw new IOException("Selected USB interface unavailable");
         group=InetAddress.getByAddress(new byte[]{(byte)239,(byte)255,(byte)255,(byte)250});
         discovery=new MulticastSocket(null);
         discovery.setReuseAddress(true);discovery.bind(new InetSocketAddress(DISCOVERY_PORT));

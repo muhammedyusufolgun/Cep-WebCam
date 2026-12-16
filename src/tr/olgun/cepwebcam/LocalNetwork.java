@@ -2,31 +2,21 @@ package tr.olgun.cepwebcam;
 
 import java.net.*;
 import java.util.Objects;
-import java.util.List;
 
-/** An IPv4 address/prefix on the selected local Wi-Fi or phone hotspot.
- * No public, cellular, VPN, multicast or wildcard binding is permitted.
- */
+/** An IPv4 address on a confirmed USB gadget interface. No Wi-Fi or WAN binding. */
 final class LocalNetwork {
     final InetAddress address;
     final int prefix;
     final String interfaceName;
-    final boolean hotspot;
-    final long networkId;
     final boolean localTest;
-    LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean hotspot) {
-        this(address,prefix,interfaceName,hotspot,0);
+    private LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean localTest){
+        if((!isPrivate(address)&&!(localTest&&address.isLoopbackAddress()))||prefix<8||prefix>30||
+                (!localTest&&!UsbPolicy.interfaceName(interfaceName)))
+            throw new IllegalArgumentException("Private USB gadget IPv4 subnet required");
+        this.address=address;this.prefix=prefix;this.interfaceName=interfaceName;this.localTest=localTest;
     }
-    LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean hotspot,long networkId) {
-        this(address,prefix,interfaceName,hotspot,networkId,false);
-    }
-    private LocalNetwork(InetAddress address,int prefix,String interfaceName,boolean hotspot,long networkId,boolean localTest){
-        if((!isPrivate(address)&&!(localTest&&address.isLoopbackAddress()))||prefix<8||prefix>30||interfaceName==null||interfaceName.isEmpty())
-            throw new IllegalArgumentException("A private IPv4 Wi-Fi subnet is required");
-        this.address=address;this.prefix=prefix;this.interfaceName=interfaceName;this.hotspot=hotspot;this.networkId=networkId;this.localTest=localTest;
-    }
-    // Test-only endpoint cannot bind or send to any non-loopback address.
-    static LocalNetwork loopbackForTest(){return new LocalNetwork(InetAddress.getLoopbackAddress(),8,"lo",false,0,true);}
+    static LocalNetwork usb(InetAddress address,int prefix,String name){return new LocalNetwork(address,prefix,name,false);}
+    static LocalNetwork loopbackForTest(){return new LocalNetwork(InetAddress.getLoopbackAddress(),8,"lo",true);}
     static boolean isPrivate(InetAddress a){
         if(!(a instanceof Inet4Address))return false;
         byte[] b=a.getAddress();int x=b[0]&255,y=b[1]&255;
@@ -37,22 +27,16 @@ final class LocalNetwork {
     }
     boolean allows(InetAddress peer){
         if(localTest)return peer.isLoopbackAddress();
-        if(!isPrivate(peer))return false;
+        if(!isPrivate(peer)||address.equals(peer))return false;
         long mask=(0xffffffffL<<(32-prefix))&0xffffffffL;
         long net=numeric(address)&mask,p=numeric(peer);
         return (p&mask)==net&&p!=net&&p!=(net|(~mask&0xffffffffL));
     }
-    // Never fall back to hotspot or another transport without a deliberate mode change.
-    static LocalNetwork select(List<LocalNetwork> wifi,List<LocalNetwork> hotspot,boolean hotspotSelected,LocalNetwork existing){
-        List<LocalNetwork> candidates=hotspotSelected?hotspot:wifi;
-        if(existing!=null&&candidates.contains(existing))return existing;
-        return candidates.isEmpty()?null:candidates.get(0);
-    }
-    String label(){return hotspot?"Mobil erişim noktası":"Ev Wi-Fi";}
+    String label(){return "USB kablolu ağ";}
     @Override public boolean equals(Object other){
         if(!(other instanceof LocalNetwork))return false;
         LocalNetwork n=(LocalNetwork)other;
-        return address.equals(n.address)&&prefix==n.prefix&&interfaceName.equals(n.interfaceName)&&hotspot==n.hotspot&&networkId==n.networkId&&localTest==n.localTest;
+        return address.equals(n.address)&&prefix==n.prefix&&interfaceName.equals(n.interfaceName)&&localTest==n.localTest;
     }
-    @Override public int hashCode(){return Objects.hash(address,prefix,interfaceName,hotspot,networkId,localTest);}
+    @Override public int hashCode(){return Objects.hash(address,prefix,interfaceName,localTest);}
 }

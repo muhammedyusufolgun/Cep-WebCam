@@ -24,24 +24,29 @@ public final class CoreTest {
    BackgroundMask.apply(maskImage,4,2,new float[]{1,0,1,0},2,2,replacement);
    check(maskImage[0]==0&&maskImage[2]==55&&maskImage[10]==55,"custom background");
    BackgroundMask.apply(maskImage,4,2,null,2,2,replacement);check(maskImage[0]==16&&maskImage[8]==(byte)128,"failed mask black");
-   LocalNetwork home=new LocalNetwork(ip("192.168.1.20"),24,"wlan0",false);
-   check(home.allows(ip("192.168.1.30")),"same subnet");
-   check(!home.allows(ip("192.168.2.30")),"different subnet");
-   check(!home.allows(ip("8.8.8.8")),"public blocked");
-   check(!home.allows(ip("100.64.1.9")),"carrier network blocked");
-   check(!home.allows(ip("192.168.1.0"))&&!home.allows(ip("192.168.1.255")),"network/broadcast blocked");
-   check(!home.allows(ip("::1"))&&!home.allows(ip("127.0.0.1")),"non-local blocked");
-   LocalNetwork hotspot=new LocalNetwork(ip("172.20.10.1"),28,"ap0",true);
-   check(hotspot.allows(ip("172.20.10.2"))&&!hotspot.allows(ip("172.20.10.17")),"private hotspot subnet");
-   check(LocalNetwork.select(java.util.List.of(home),java.util.List.of(hotspot),false,null)==home,"home Wi-Fi by default");
-   check(LocalNetwork.select(java.util.List.of(),java.util.List.of(hotspot),false,null)==null,"no hotspot fallback");
-   check(LocalNetwork.select(java.util.List.of(home),java.util.List.of(hotspot),true,null)==hotspot,"explicit hotspot only");
-   check(LocalNetwork.select(java.util.List.of(home),java.util.List.of(),true,null)==null,"no Wi-Fi fallback in hotspot mode");
-   LocalNetwork switched=new LocalNetwork(ip("192.168.1.20"),24,"wlan0",false,55);
-   check(!home.equals(switched),"new Wi-Fi network handle stops existing session even with identical IP");
-
-   try{new LocalNetwork(ip("100.64.0.4"),24,"rmnet0",false);throw new AssertionError("carrier bind permitted");}
+   LocalNetwork usb=LocalNetwork.usb(ip("192.168.42.1"),24,"rndis0");
+   check(usb.allows(ip("192.168.42.2")),"same USB subnet");
+   check(!usb.allows(ip("192.168.43.2")),"different subnet");
+   check(!usb.allows(ip("8.8.8.8"))&&!usb.allows(ip("100.64.1.9")),"public/carrier blocked");
+   check(!usb.allows(ip("192.168.42.1"))&&!usb.allows(ip("192.168.42.0"))&&!usb.allows(ip("192.168.42.255")),"self/network/broadcast blocked");
+   check(!usb.allows(ip("::1"))&&!usb.allows(ip("127.0.0.1")),"non-local blocked");
+   check(UsbPolicy.nativeCamera(true,true,true),"configured UVC");
+   check(!UsbPolicy.nativeCamera(true,false,true)&&!UsbPolicy.nativeCamera(false,true,true),"no false UVC ready");
+   check(UsbPolicy.tetherReady(true,true,true,false,false,true),"offline RNDIS");
+   check(UsbPolicy.tetherReady(true,true,false,true,false,true),"offline NCM");
+   check(!UsbPolicy.tetherReady(true,true,true,false,false,false),"online tether refused");
+   check(!UsbPolicy.tetherReady(false,true,true,false,false,true),"disconnect refused");
+   check(!UsbPolicy.tetherReady(true,false,true,false,false,true),"unconfigured refused");
+   check(!UsbPolicy.tetherReady(true,true,false,false,false,true),"charging/file transfer refused");
+   check(!UsbPolicy.tetherReady(true,true,true,false,true,true),"UVC cannot activate IP fallback");
+   check(UsbPolicy.interfaceName("rndis0")&&UsbPolicy.interfaceName("ncm0")&&UsbPolicy.interfaceName("usb0"),"known USB interface names");
+   for(String name:new String[]{"wlan0","ap0","rmnet0","eth0","tun0","usb","usbfoo","loopback"}){
+       try{LocalNetwork.usb(ip("192.168.42.1"),24,name);throw new AssertionError("non-USB interface allowed: "+name);}
+       catch(IllegalArgumentException expected){}
+   }
+   check(!usb.equals(LocalNetwork.usb(ip("192.168.42.1"),24,"ncm0")),"USB function change stops session");
+   try{LocalNetwork.usb(ip("100.64.0.4"),24,"rndis0");throw new AssertionError("carrier bind permitted");}
    catch(IllegalArgumentException expected){}
-   System.out.println("PASS: home Wi-Fi priority, explicit hotspot, no automatic fallback, network identity, private subnet, public/CGNAT/broadcast denial, YUV rotation/mirror.");
+   System.out.println("PASS: USB UVC status, offline RNDIS/NCM policy, no Wi-Fi fallback, disconnect and interface change, private subnet and image transforms.");
  }
 }
