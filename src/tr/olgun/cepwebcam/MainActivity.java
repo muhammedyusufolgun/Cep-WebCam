@@ -18,14 +18,18 @@ public final class MainActivity extends Activity {
     final int BG=0xfff8fafc,WHITE=0xffffffff,INK=0xff0f172a,MUTED=0xff64748b,BLUE=0xff0284c7,LINE=0xffe2e8f0,DARK=0xff0b1220,GREEN=0xff15803d,RED=0xffb91c1c;
     Handler ui=new Handler(Looper.getMainLooper());
     LinearLayout root;
-    TextView status, connection, address, info, previewHint, footer, settingsHint, effectStatus;
-    Button start,frontButton,backButton,rotateButton,helpButton,resetPair,revealPassword,editLogin,portraitButton,landscapeButton,normalEffect,personEffect,imageEffect,chooseImage;
+    TextView status, connection, address, info, previewHint, footer, settingsHint, effectStatus, pairingStatus;
+    Button start,frontButton,backButton,rotateButton,helpButton,resetPair,armPair,revealPassword,editLogin,portraitButton,landscapeButton,normalEffect,personEffect,imageEffect,chooseImage;
     Spinner quality,networkMode;
     AlertDialog pairingDialog;
     PairRequest pendingPair;
     Switch mirror;
-    FrameLayout previewBox;
-    ImageView preview;
+    FrameLayout previewBox,screen,fullScreenPanel;
+    ScrollView normalPanel;
+    ImageView preview,fullPreview;
+    TextView fullHint;
+    volatile boolean fullScreen;
+    boolean armAfterStart;
     boolean front=false,portrait=false,retiring=false,active=false,startingPermission=false,visible=false,autoArmed=true,showPassword;
     SharedPreferences credentials;
     String cameraId,cameraPassword,cameraUsername;
@@ -88,7 +92,8 @@ public final class MainActivity extends Activity {
             else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets;
         });
-        root=col();root.setPadding(dp(16),dp(14),dp(16),dp(16));scroll.addView(root);setContentView(scroll);scroll.requestApplyInsets();
+        root=col();root.setPadding(dp(16),dp(14),dp(16),dp(16));scroll.addView(root);
+        screen=new FrameLayout(this);normalPanel=scroll;screen.addView(scroll,new FrameLayout.LayoutParams(-1,-1));setContentView(screen);scroll.requestApplyInsets();
         LinearLayout header=row();
         ImageView logo=new ImageView(this);logo.setImageResource(tr.olgun.cepwebcam.R.drawable.ic_camera);logo.setBackground(bg(0xff075985,0,10));logo.setClipToOutline(true);
         header.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));gap(header,12);
@@ -100,7 +105,11 @@ public final class MainActivity extends Activity {
         previewHint=text("Kamera kapalı",17,0xffcbd5e1,true);previewHint.setGravity(Gravity.CENTER);
         placeholder.addView(previewHint);
         previewBox.addView(placeholder,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
-        addPreviewSize();space(root,9);
+        addPreviewSize();
+        // One gesture on the actual preview; no Activity restart or camera/network interruption.
+        bindDoubleTap(previewBox);
+        TextView screenHelp=text("Tam ekran için görüntüye çift dokunun",12,MUTED,false);screenHelp.setGravity(Gravity.CENTER);screenHelp.setPadding(0,dp(6),0,0);add(root,screenHelp);
+        space(root,9);
         info=text("Canlı yayın başlatılmadı",12,MUTED,false);add(root,info);space(root,13);
         start=button("Yayını başlat",true);start.setMinHeight(dp(54));start.setTextSize(17);start.setOnClickListener(v->{autoArmed=false;if(active)stop("Kamera durduruldu.");else beginWithPermission();});add(root,start);space(root,14);
         LinearLayout connectCard=card();add(connectCard,text("Bilgisayar bağlantısı",16,INK,true));space(connectCard,6);
@@ -115,14 +124,19 @@ public final class MainActivity extends Activity {
         });
         connection=text("Ev Wi-Fi ağı kontrol ediliyor…",13,MUTED,false);add(connectCard,connection);space(connectCard,9);
         address=text("",13,INK,true);address.setTextIsSelectable(false);address.setPadding(dp(11),dp(12),dp(11),dp(12));address.setBackground(bg(0xfff1f5f9,0,8));add(connectCard,address);space(connectCard,9);
-        add(connectCard,text("Windows 11: Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara. MYO (Cep-WebCam) kamerasını seçip yukarıdaki kullanıcı adı ve parolayı girin.",12,MUTED,false));
+        add(connectCard,text("Windows 11: Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara. Önce aşağıdaki eşleştirme iznini açın, MYO (Cep-WebCam) kamerasını seçip yukarıdaki kullanıcı adı ve parolayı girin.",12,MUTED,false));
         space(connectCard,8);
         revealPassword=button("Parolayı göster / gizle",false);
         revealPassword.setOnClickListener(v->{showPassword=!showPassword;showCredentials();});
         add(connectCard,revealPassword);space(connectCard,6);
         editLogin=button("Kullanıcı adı / parola düzenle",false);editLogin.setOnClickListener(v->editCredentials());add(connectCard,editLogin);space(connectCard,6);
+        armPair=button("Windows eşleştirmesine izin ver",true);armPair.setOnClickListener(v->requestPairing());add(connectCard,armPair);space(connectCard,6);
+        pairingStatus=text("Eşleşme durumu: bekleniyor",12,MUTED,false);add(connectCard,pairingStatus);space(connectCard,6);
         resetPair=button("Eşleşmeyi sıfırla",false);
-        resetPair.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Eşleşmeyi sıfırla").setMessage("Kayıtlı bilgisayarın izni ve eski parola iptal edilecek. Windows'ta kamerayı yeniden eklemeniz gerekir.").setPositiveButton("Sıfırla",(d,w)->{autoArmed=false;if(active)stop("Eski eşleşme kapatıldı.");renewPassword();showPassword=true;showCredentials();beginWithPermission();}).setNegativeButton("Vazgeç",null).show());
+        resetPair.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Eşleşmeyi sıfırla").setMessage("Kayıtlı bilgisayar izni silinecek. Kullanıcı adı ve parola değişmeyecek. Windows kamerasını kaldırıp yeniden ekleyin.").setPositiveButton("Sıfırla",(d,w)->{
+            boolean restart=active;if(restart)stop("Önceki Windows eşleşmesi kaldırıldı.");credentials.edit().remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();showPassword=true;showCredentials();
+            if(restart)beginWithPermission();
+        }).setNegativeButton("Vazgeç",null).show());
         add(connectCard,resetPair);add(root,connectCard);space(root,12);
         LinearLayout settings=card();add(settings,text("Kamera ayarları",16,INK,true));space(settings,9);
         LinearLayout cameras=row();backButton=button("Arka kamera",true);frontButton=button("Ön kamera",false);
@@ -145,11 +159,56 @@ public final class MainActivity extends Activity {
         normalEffect.setOnClickListener(v->setEffect(BackgroundMask.NORMAL));personEffect.setOnClickListener(v->setEffect(BackgroundMask.PERSON));imageEffect.setOnClickListener(v->{if(backgroundFile().isFile())setEffect(BackgroundMask.IMAGE);else pickImage();});chooseImage.setOnClickListener(v->pickImage());
         space(effects,6);effectStatus=text("",12,MUTED,false);add(effects,effectStatus);space(effects,4);add(effects,text("Kişi ayrımı telefonda çevrimdışı yapılır. Yapay zekâ maskesi kusursuz değildir; hassas ortamda fiziksel arka plan kullanın.",12,MUTED,false));add(root,effects);space(root,12);updateEffectUI();
         LinearLayout guide=card();add(guide,text("Nasıl kullanılır?",16,INK,true));space(guide,6);
-        add(guide,text("1. Telefonu ve Windows 11 bilgisayarı aynı WPA2/WPA3 ev Wi-Fi ağına bağlayın. İnternet gerekmez.\n2. Cep WebCam açıkken yayın otomatik hazırlanır. Windows Kamera ayarlarında bir kez Kamera ara seçeneğini kullanın ve telefonun bağlantı isteğini onaylayın.\n3. Sonraki kullanımlarda Windows Kamera veya toplantı uygulamasında MYO (Cep-WebCam) kamerasını seçin.",13,INK,false));
+        add(guide,text("1. Telefonu ve Windows 11 bilgisayarı aynı WPA2/WPA3 ev Wi-Fi ağına bağlayın. İnternet gerekmez.\n2. Cep WebCam açıkken yayın otomatik hazırlanır. Telefonda Windows eşleştirmesine izin ver düğmesini açın. Sonra Windows Kamera ayarlarında Kamera ara seçeneğini kullanın.\n3. Sonraki kullanımlarda Windows Kamera veya toplantı uygulamasında MYO (Cep-WebCam) kamerasını seçin.",13,INK,false));
         space(guide,9);helpButton=button("Windows bağlantı adımları",false);helpButton.setOnClickListener(v->help());add(guide,helpButton);
         space(guide,9);add(guide,text("Sadece seçili özel yerel ağdaki onaylanan bilgisayar bağlanabilir. Bulut ve dış sunucu kullanılmaz. Windows ONVIF görüntüsü uçtan uca şifrelenmez; yalnızca parola korumalı güvenilir yerel ağda kullanın.",12,MUTED,false));add(root,guide);
         space(root,13);footer=text("Muhammed Yusuf OLGUN",12,MUTED,false);footer.setGravity(Gravity.CENTER);add(root,footer);
         controls();showCredentials();
+    }
+    void bindDoubleTap(View view){
+        GestureDetector detector=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+            @Override public boolean onDown(android.view.MotionEvent e){return true;}
+            @Override public boolean onDoubleTap(android.view.MotionEvent e){toggleFullScreen();return true;}
+        });
+        view.setClickable(true);view.setContentDescription("Kamera görüntüsü; çift dokunarak tam ekran aç veya kapat");
+        view.setOnTouchListener((v,event)->{detector.onTouchEvent(event);return true;});
+        // Accessibility services can perform a click instead of a two-finger gesture.
+        view.setOnClickListener(v->toggleFullScreen());
+    }
+    void toggleFullScreen(){setFullScreen(!fullScreen);}
+    @SuppressWarnings("deprecation")
+    void setFullScreen(boolean value){
+        if(fullScreen==value)return;
+        fullScreen=value;
+        if(value){
+            fullScreenPanel=new FrameLayout(this);fullScreenPanel.setBackgroundColor(0xff000000);
+            fullPreview=new ImageView(this);fullPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);fullScreenPanel.addView(fullPreview,new FrameLayout.LayoutParams(-1,-1));
+            fullHint=text(visibleBitmap==null?"Kamera hazırlanıyor · Çift dokunarak geri dön":"Çift dokunarak geri dön",13,WHITE,false);
+            fullHint.setGravity(Gravity.CENTER);fullHint.setPadding(dp(12),dp(10),dp(12),dp(10));fullHint.setBackground(bg(0x99000000,0,8));
+            FrameLayout.LayoutParams hint=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);hint.bottomMargin=dp(20);fullScreenPanel.addView(fullHint,hint);
+            if(visibleBitmap!=null)fullPreview.setImageBitmap(visibleBitmap);
+            bindDoubleTap(fullScreenPanel);normalPanel.setVisibility(View.GONE);screen.addView(fullScreenPanel,new FrameLayout.LayoutParams(-1,-1));
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            if(Build.VERSION.SDK_INT>=30){WindowInsetsController controller=getWindow().getInsetsController();if(controller!=null){controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);controller.hide(WindowInsets.Type.systemBars());}}
+            final TextView hintView=fullHint;ui.postDelayed(()->{if(fullScreen&&fullHint==hintView&&visibleBitmap!=null)hintView.setVisibility(View.GONE);},2500);
+        }else{
+            if(fullPreview!=null)fullPreview.setImageDrawable(null);
+            if(fullScreenPanel!=null)screen.removeView(fullScreenPanel);fullScreenPanel=null;fullPreview=null;fullHint=null;
+            normalPanel.setVisibility(View.VISIBLE);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            if(Build.VERSION.SDK_INT>=30){WindowInsetsController controller=getWindow().getInsetsController();if(controller!=null)controller.show(WindowInsets.Type.systemBars());}
+            normalPanel.requestApplyInsets();
+        }
+    }
+    @Override public void onBackPressed(){if(fullScreen)setFullScreen(false);else super.onBackPressed();}
+    void requestPairing(){
+        if(server!=null&&server.approvedAddress()!=null){
+            new AlertDialog.Builder(this).setTitle("Yeni bilgisayar eşleştir").setMessage("Önceki bilgisayar izni kaldırılacak. 2 dakika boyunca yalnızca doğru hesapla ilk yerel bilgisayara izin verilecek. Kullanıcı adı ve parola aynı kalacak.").setPositiveButton("İzin ver",(d,w)->openPairWindow()).setNegativeButton("Vazgeç",null).show();
+        }else openPairWindow();
+    }
+    void openPairWindow(){
+        if(server==null){armAfterStart=true;beginWithPermission();return;}
+        if(pairingDialog!=null)pairingDialog.dismiss();
+        server.armPairing();showPassword=true;showCredentials();refresh();notifyUser("Windows eşleştirmesi 2 dakika açık. Windows'ta kamerayı şimdi ekleyin.");
     }
     void addPreviewSize(){
         boolean landscape=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
@@ -284,7 +343,7 @@ public final class MainActivity extends Activity {
             if(u.equals(cameraUsername)&&p.equals(cameraPassword)){dialog.dismiss();return;}
             boolean restart=active;if(restart)stop("Kamera hesabı değiştiriliyor.");
             if(!LocalCredentials.write(credentials,u,p)){notifyUser("Güvenli parola kaydı başarısız. Önceki hesap korundu.");if(restart)beginWithPermission();return;}
-            cameraUsername=u;cameraPassword=p;
+            cameraUsername=u;cameraPassword=p;credentials.edit().remove("onvif_profiles").apply();
             showPassword=true;showCredentials();dialog.dismiss();if(restart)beginWithPermission();notifyUser("Hesap güncellendi; Windows kamerasını yeniden eşleştirin.");
         }));dialog.show();
     }
@@ -313,13 +372,16 @@ public final class MainActivity extends Activity {
             server=new NativeCameraServer(net,cameraId,cameraUsername,cameraPassword,new NativeCameraServer.Trust(){
                 public String known(){return scope.equals(credentials.getString("trusted_scope",""))?credentials.getString("trusted_peer",null):null;}
                 public void save(String peer){credentials.edit().putString("trusted_scope",scope).putString("trusted_peer",peer).apply();}
+                public void clear(){credentials.edit().remove("trusted_scope").remove("trusted_peer").apply();}
+                public String profiles(){return credentials.getString("onvif_profiles","");}
+                public void profiles(String state){credentials.edit().putString("onvif_profiles",state).apply();}
             },this::showPairRequest);
         }catch(Exception e){releaseMulticast();notifyUser("Yerel kamera başlatılamadı: "+e.getClass().getSimpleName()+". Wi-Fi veya portları kontrol edin.");return;}
         boundNetwork=net;active=true;startTime=SystemClock.elapsedRealtime();lastPreview=0;lastFrameTime=0;frameWidth=0;frameHeight=0;frames=0;previousFrames=0;previousTime=startTime;
-        reconfigure();showCredentials();controls();refresh();
+        reconfigure();showCredentials();controls();refresh();if(armAfterStart){armAfterStart=false;openPairWindow();}
     }
     void clearPreview(String message){
-        preview.setImageDrawable(null);visibleBitmap=null;previewHint.setText(message);previewHint.setVisibility(View.VISIBLE);
+        preview.setImageDrawable(null);visibleBitmap=null;previewHint.setText(message);previewHint.setVisibility(View.VISIBLE);if(fullPreview!=null)fullPreview.setImageDrawable(null);if(fullHint!=null){fullHint.setText(message+" · Çift dokunarak geri dön");fullHint.setVisibility(View.VISIBLE);}
     }
     void retireEngine(){
         CaptureEngine old=engine;engine=null;
@@ -343,13 +405,13 @@ public final class MainActivity extends Activity {
                 if(generation!=token)return;
                 local.publish(jpg,w,h,token);long now=SystemClock.elapsedRealtime();
                 if(generation!=token)return;lastFrameTime=now;frameWidth=w;frameHeight=h;frames++;
-                if(now-lastPreview<260)return;
+                if(now-lastPreview<(fullScreen?95:160))return;
                 lastPreview=now;
-                BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=Math.max(w,h)>1200?2:1;
+                BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=!fullScreen&&Math.max(w,h)>1200?2:1;
                 Bitmap bm=BitmapFactory.decodeByteArray(jpg,0,jpg.length,options);if(bm==null)return;
                 ui.post(()->{
                     if(generation!=token||!active){bm.recycle();return;}
-                    previewHint.setVisibility(View.GONE);preview.setImageBitmap(bm);visibleBitmap=bm;
+                    previewHint.setVisibility(View.GONE);preview.setImageBitmap(bm);visibleBitmap=bm;if(fullPreview!=null){fullPreview.setImageBitmap(bm);if(fullHint!=null&&fullHint.getText().toString().contains("hazırlanıyor"))fullHint.setVisibility(View.GONE);}
                 });
             }
             public void error(String msg){ui.post(()->{if(generation==token&&active){stop(msg);notifyUser(msg);}});}
@@ -381,6 +443,9 @@ public final class MainActivity extends Activity {
         String approved=server==null?null:server.approvedAddress();
         connection.setText(net==null?(hotspotSelected()?"● Mobil erişim noktası bulunamadı":"● Ev Wi-Fi ağına bağlanın"):"● "+net.label()+" · "+net.address.getHostAddress()+(active?(approved==null?"\nWindows kamera aramasına hazır":"\nOnaylanan bilgisayar: "+approved):""));
         connection.setTextColor(net==null?MUTED:GREEN);
+        int seconds=server==null?0:server.pairingSeconds();
+        if(pairingStatus!=null){pairingStatus.setText(server==null?"Eşleşme durumu: yayın kapalı":(seconds>0?"Eşleştirme izni açık: "+seconds+" sn\n":"")+server.detail);pairingStatus.setTextColor(seconds>0||approved!=null?GREEN:MUTED);}
+        if(armPair!=null)armPair.setText(seconds>0?"Eşleştirme açık · "+seconds+" sn":"Windows eşleştirmesine izin ver");
         if(active){
             long now=SystemClock.elapsedRealtime();
             // Resolution/orientation remains fixed for the native camera profile during a session.
@@ -397,17 +462,17 @@ public final class MainActivity extends Activity {
     void help(){
         new AlertDialog.Builder(this).setTitle("Windows 11 yerleşik ağ kamerası").setMessage(
         "1. Telefon ve bilgisayarı aynı ev ağına bağlayın.\n"+
-        "2. Windows Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara.\n"+
-        "3. MYO (Cep-WebCam) kamerasını seçin; kullanıcı adı ve parola telefon ekranında düzenlenebilir. Telefonda isteği onaylayın.\n"+
+        "2. Telefonda Windows eşleştirmesine izin ver düğmesine basın. Windows Ayarlar → Bluetooth ve cihazlar → Kameralar → Kamera ara.\n"+
+        "3. MYO (Cep-WebCam) kamerasını seçin; kullanıcı adı ve parola telefon ekranında düzenlenebilir. İki dakika içinde doğru hesapla ilk yerel bilgisayar eşleşir.\n"+
         "4. Windows Kamera uygulamasında veya toplantı uygulamasının kamera listesinde MYO (Cep-WebCam) kamerasını seçin.\n\n"+
-        "İlk Windows eşleştirmesi işletim sistemi gereği elle yapılır. Sonraki oturumlarda kayıtlı eşleşme ve parola korunur. Telefon uygulaması arka plana geçtiğinde yayın kapanır. Ön/arka, dikey/yatay ve çevrimdışı kişi ayrımı veya yerel arka plan resmi telefon üzerinden seçilir. Kamera üreticisi MYO olarak tanıtılır. Windows eski adı önbellekte tutarsa cihazı kaldırıp yeniden ekleyin. Windows 11 ONVIF uyumluluğu fiziksel cihazda doğrulanmalıdır.")
+        "İlk Windows eşleştirmesi işletim sistemi gereği elle yapılır. Sonraki oturumlarda kayıtlı eşleşme ve parola korunur. Telefon uygulaması arka plana geçtiğinde yayın kapanır. Görüntüye çift dokunarak tam ekrana geçin veya geri dönün. Ön/arka, dikey/yatay ve çevrimdışı kişi ayrımı veya yerel arka plan resmi telefon üzerinden seçilir. Kamera üreticisi MYO olarak tanıtılır. Windows eski adı önbellekte tutarsa cihazı kaldırıp yeniden ekleyin. Windows 11 ONVIF uyumluluğu fiziksel cihazda doğrulanmalıdır.")
         .setPositiveButton("Tamam",null).show();
     }
     @Override protected void onStart(){
         super.onStart();visible=true;autoArmed=true;ui.post(this::refresh);
     }
     @Override protected void onStop(){
-        visible=false;autoArmed=false;
+        visible=false;autoArmed=false;armAfterStart=false;
         super.onStop();
         if(active)stop("Uygulama arka plana geçti; kamera güvenlik için kapatıldı.");
     }

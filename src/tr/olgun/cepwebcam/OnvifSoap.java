@@ -16,7 +16,13 @@ final class OnvifSoap {
     static String esc(String s){return s==null?"":s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;");}
     static Document parse(byte[] data)throws Exception{
         if(data.length>65536)throw new IOException("XML length");
-        String xml=new String(data,StandardCharsets.UTF_8);
+        String xml;
+        if(data.length>=2&&(data[0]&255)==255&&(data[1]&255)==254)xml=new String(data,2,data.length-2,StandardCharsets.UTF_16LE);
+        else if(data.length>=2&&(data[0]&255)==254&&(data[1]&255)==255)xml=new String(data,2,data.length-2,StandardCharsets.UTF_16BE);
+        else if(data.length>=4&&data[0]==0&&data[1]=='<')xml=new String(data,StandardCharsets.UTF_16BE);
+        else if(data.length>=4&&data[0]=='<'&&data[1]==0)xml=new String(data,StandardCharsets.UTF_16LE);
+        else xml=new String(data,StandardCharsets.UTF_8);
+        if(!xml.isEmpty()&&xml.charAt(0)=='\ufeff')xml=xml.substring(1);
         String upper=xml.toUpperCase(Locale.US);
         if(upper.contains("<!DOCTYPE")||upper.contains("<!ENTITY")||xml.indexOf(0)>=0)throw new IOException("XML declarations rejected");
         DocumentBuilderFactory f=DocumentBuilderFactory.newInstance();f.setNamespaceAware(true);f.setExpandEntityReferences(false);
@@ -24,7 +30,7 @@ final class OnvifSoap {
         try{f.setFeature("http://xml.org/sax/features/external-parameter-entities",false);}catch(Exception ignored){}
         try{f.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);}catch(Exception ignored){}
         DocumentBuilder b=f.newDocumentBuilder();b.setEntityResolver((publicId,systemId)->new InputSource(new StringReader("")));
-        return b.parse(new ByteArrayInputStream(data));
+        return b.parse(new InputSource(new StringReader(xml)));
     }
     static Element first(Element e,String local){
         NodeList n=e.getElementsByTagNameNS("*",local);return n.getLength()==0?null:(Element)n.item(0);
@@ -38,13 +44,25 @@ final class OnvifSoap {
     final String device,media,rtsp,id,ip,iface,username;
     final int prefix;
     volatile int width=1280,height=720;
-    final LinkedHashMap<String,String> profiles=new LinkedHashMap<>();
-    OnvifSoap(String ip,int port,int rtspPort,String id,String iface,int prefix,String username){
-        this.username=username;this.id=id;this.ip=ip;this.iface=iface;this.prefix=prefix;
+    static final class Profile {
+        final String name;boolean source,encoder;
+        Profile(String name,boolean source,boolean encoder){this.name=name;this.source=source;this.encoder=encoder;}
+    }
+    interface ProfileStore {String load();void save(String state);}
+    final ProfileStore store;
+    final LinkedHashMap<String,Profile> profiles=new LinkedHashMap<>();
+    OnvifSoap(String ip,int port,int rtspPort,String id,String iface,int prefix,String username,ProfileStore store){
+        this.store=store;this.username=username;this.id=id;this.ip=ip;this.iface=iface;this.prefix=prefix;
         device="http://"+ip+":"+port+"/onvif/device_service";
         media="http://"+ip+":"+port+"/onvif/media_service";
         rtsp="rtsp://"+ip+":"+rtspPort+"/live";
-        profiles.put("cep-profile","Cep WebCam");
+        profiles.put("cep-profile",new Profile("Cep WebCam",true,true));
+        String saved=store==null?null:store.load();
+        if(saved!=null&&saved.length()<=2048)for(String line:saved.split("\n")){
+            String[] a=line.split("\t",3);
+            if(a.length==3&&a[0].matches("[!-~]{1,64}")&&!profiles.containsKey(a[0])&&a[1].matches("[01]{2}")&&a[2].length()<=64&&profiles.size()<8)
+                profiles.put(a[0],new Profile(a[2],a[1].charAt(0)=='1',a[1].charAt(1)=='1'));
+        }
     }
     static final String TRANSFER_OLD="http://schemas.xmlsoap.org/ws/2004/09/transfer",TRANSFER_NEW="http://www.w3.org/2009/09/ws-tra";
     static final String DPWS_OLD="http://schemas.xmlsoap.org/ws/2006/02/devprof",DPWS_NEW="http://docs.oasis-open.org/ws-dd/ns/dpws/2009/01";
@@ -62,16 +80,39 @@ final class OnvifSoap {
         String relates=esc(value(root,"MessageID")),epr="<a:EndpointReference><a:Address>urn:uuid:"+esc(id)+"</a:Address></a:EndpointReference>";
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+SOAP+"\" xmlns:a=\""+addr+"\" xmlns:mex=\""+mex+"\" xmlns:dp=\""+dpws+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\"><s:Header>"+
             "<a:Action>"+transfer+"/GetResponse</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID><a:RelatesTo>"+relates+"</a:RelatesTo><a:To>"+addr+(modern?"/anonymous":"/role/anonymous")+"</a:To></s:Header><s:Body><mex:Metadata>"+
-            "<mex:MetadataSection Dialect=\""+dpws+"/ThisModel\"><dp:ThisModel><dp:Manufacturer xml:lang=\"tr-TR\">MYO</dp:Manufacturer><dp:Manufacturer xml:lang=\"en-US\">MYO</dp:Manufacturer><dp:ModelName xml:lang=\"en-US\">Cep-WebCam</dp:ModelName><dp:ModelNumber>2.1</dp:ModelNumber></dp:ThisModel></mex:MetadataSection>"+
-            "<mex:MetadataSection Dialect=\""+dpws+"/ThisDevice\"><dp:ThisDevice><dp:FriendlyName xml:lang=\"en-US\">MYO (Cep-WebCam)</dp:FriendlyName><dp:FirmwareVersion>2.1</dp:FirmwareVersion><dp:SerialNumber>"+esc(id)+"</dp:SerialNumber></dp:ThisDevice></mex:MetadataSection>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/ThisModel\"><dp:ThisModel><dp:Manufacturer xml:lang=\"tr-TR\">MYO</dp:Manufacturer><dp:Manufacturer xml:lang=\"en-US\">MYO</dp:Manufacturer><dp:ModelName xml:lang=\"en-US\">Cep-WebCam</dp:ModelName><dp:ModelNumber>2.2</dp:ModelNumber></dp:ThisModel></mex:MetadataSection>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/ThisDevice\"><dp:ThisDevice><dp:FriendlyName xml:lang=\"en-US\">MYO (Cep-WebCam)</dp:FriendlyName><dp:FirmwareVersion>2.2</dp:FirmwareVersion><dp:SerialNumber>"+esc(id)+"</dp:SerialNumber></dp:ThisDevice></mex:MetadataSection>"+
             "<mex:MetadataSection Dialect=\""+dpws+"/Relationship\"><dp:Relationship Type=\""+dpws+"/host\"><dp:Host>"+epr+"<dp:Types>dn:NetworkVideoTransmitter</dp:Types><dp:ServiceId>urn:uuid:"+esc(id)+"</dp:ServiceId></dp:Host></dp:Relationship></mex:MetadataSection></mex:Metadata></s:Body></s:Envelope>";
     }
     static String envelope(String xml){return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope"+NS+"><s:Body>"+xml+"</s:Body></s:Envelope>";}
-    static String fault(String reason){return envelope("<s:Fault><s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason><s:Text xml:lang=\"en\">"+esc(reason)+"</s:Text></s:Reason></s:Fault>");}
+    static String fault(String reason){return fault(reason,null);}
+    static String fault(String reason,String subcode){return envelope("<s:Fault xmlns:ter=\"http://www.onvif.org/ver10/error\"><s:Code><s:Value>s:Sender</s:Value>"+(subcode==null?"":"<s:Subcode><s:Value>ter:"+esc(subcode)+"</s:Value></s:Subcode>")+"</s:Code><s:Reason><s:Text xml:lang=\"en\">"+esc(reason)+"</s:Text></s:Reason></s:Fault>");}
+    static String addressResponse(Document doc,String response,String action){
+        Element message=first(doc.getDocumentElement(),"MessageID");
+        if(message==null)return response;
+        String addr=message.getNamespaceURI();
+        boolean modern="http://www.w3.org/2005/08/addressing".equals(addr);
+        if(!modern&&!"http://schemas.xmlsoap.org/ws/2004/08/addressing".equals(addr))return response;
+        String anonymous=addr+(modern?"/anonymous":"/role/anonymous");
+        return response.replace("<s:Body>","<s:Header xmlns:w=\""+addr+"\"><w:Action>"+esc(action)+"</w:Action><w:MessageID>urn:uuid:"+UUID.randomUUID()+"</w:MessageID><w:RelatesTo>"+esc(message.getTextContent())+"</w:RelatesTo><w:To>"+anonymous+"</w:To></s:Header><s:Body>");
+    }
+    private void persist(){
+        if(store==null)return;StringBuilder b=new StringBuilder();
+        for(Map.Entry<String,Profile> e:profiles.entrySet())if(!"cep-profile".equals(e.getKey())){
+            Profile p=e.getValue();b.append(e.getKey()).append('\t').append(p.source?'1':'0').append(p.encoder?'1':'0').append('\t').append(p.name).append('\n');
+        }
+        store.save(b.toString());
+    }
     private String resolution(){return "<tt:Width>"+width+"</tt:Width><tt:Height>"+height+"</tt:Height>";}
     private String sourceConfig(){return "<tt:Name>Local Camera</tt:Name><tt:UseCount>1</tt:UseCount><tt:SourceToken>source0</tt:SourceToken><tt:Bounds x=\"0\" y=\"0\" width=\""+width+"\" height=\""+height+"\"/>";}
     private String encoderConfig(){return "<tt:Name>JPEG</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>JPEG</tt:Encoding><tt:Resolution>"+resolution()+"</tt:Resolution><tt:Quality>78</tt:Quality><tt:RateControl><tt:FrameRateLimit>18</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>20000</tt:BitrateLimit></tt:RateControl><tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port><tt:TTL>0</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast><tt:SessionTimeout>PT60S</tt:SessionTimeout>";}
-    private String profile(String tag,String token,String name){return "<trt:"+tag+" token=\""+esc(token)+"\" fixed=\""+token.equals("cep-profile")+"\"><tt:Name>"+esc(name)+"</tt:Name><tt:VideoSourceConfiguration token=\"source-config\">"+sourceConfig()+"</tt:VideoSourceConfiguration><tt:VideoEncoderConfiguration token=\"encoder-config\">"+encoderConfig()+"</tt:VideoEncoderConfiguration></trt:"+tag+">";}
+    private String profile(String tag,String token,Profile p){
+        return "<trt:"+tag+" token=\""+esc(token)+"\" fixed=\""+token.equals("cep-profile")+"\"><tt:Name>"+esc(p.name)+"</tt:Name>"+
+            (p.source?"<tt:VideoSourceConfiguration token=\"source-config\">"+sourceConfig()+"</tt:VideoSourceConfiguration>":"")+
+            (p.encoder?"<tt:VideoEncoderConfiguration token=\"encoder-config\">"+encoderConfig()+"</tt:VideoEncoderConfiguration>":"")+"</trt:"+tag+">";
+    }
+    private String deviceCaps(){return "<tds:Network IPFilter=\"false\" ZeroConfiguration=\"false\" IPVersion6=\"false\" DynDNS=\"false\"/><tds:Security HttpDigest=\"true\" UsernameToken=\"true\" TLS1.2=\"false\" MaxUsers=\"1\" MaxUserNameLength=\"32\" MaxPasswordLength=\"64\"/><tds:System DiscoveryResolve=\"true\" DiscoveryBye=\"true\" RemoteDiscovery=\"false\" UserConfigNotSupported=\"true\"/>";}
+    private String mediaCaps(){return "<trt:ProfileCapabilities MaximumNumberOfProfiles=\"8\"/><trt:StreamingCapabilities RTPMulticast=\"false\" RTP_TCP=\"false\" RTP_RTSP_TCP=\"true\"/>";}
     private String capabilities(){
         return "<tds:Capabilities><tt:Device><tt:XAddr>"+device+"</tt:XAddr><tt:Network><tt:IPFilter>false</tt:IPFilter><tt:ZeroConfiguration>false</tt:ZeroConfiguration><tt:IPVersion6>false</tt:IPVersion6><tt:DynDNS>false</tt:DynDNS></tt:Network><tt:System><tt:DiscoveryResolve>true</tt:DiscoveryResolve><tt:DiscoveryBye>true</tt:DiscoveryBye><tt:RemoteDiscovery>false</tt:RemoteDiscovery><tt:SystemBackup>false</tt:SystemBackup><tt:SystemLogging>false</tt:SystemLogging><tt:FirmwareUpgrade>false</tt:FirmwareUpgrade><tt:SupportedVersions><tt:Major>2</tt:Major><tt:Minor>0</tt:Minor></tt:SupportedVersions></tt:System><tt:Security><tt:TLS1.1>false</tt:TLS1.1><tt:TLS1.2>false</tt:TLS1.2><tt:OnboardKeyGeneration>false</tt:OnboardKeyGeneration><tt:AccessPolicyConfig>false</tt:AccessPolicyConfig><tt:X.509Token>false</tt:X.509Token><tt:SAMLToken>false</tt:SAMLToken><tt:KerberosToken>false</tt:KerberosToken><tt:RELToken>false</tt:RELToken></tt:Security></tt:Device><tt:Media><tt:XAddr>"+media+"</tt:XAddr><tt:StreamingCapabilities><tt:RTPMulticast>false</tt:RTPMulticast><tt:RTP_TCP>false</tt:RTP_TCP><tt:RTP_RTSP_TCP>true</tt:RTP_RTSP_TCP></tt:StreamingCapabilities><tt:Extension><tt:ProfileCapabilities><tt:MaximumNumberOfProfiles>8</tt:MaximumNumberOfProfiles></tt:ProfileCapabilities></tt:Extension></tt:Media></tds:Capabilities>";
     }
@@ -84,12 +125,13 @@ final class OnvifSoap {
         if(DEVICE.equals(ns)){
             p="tds";
             switch(name){
-                case "GetDeviceInformation":a="<tds:Manufacturer>MYO</tds:Manufacturer><tds:Model>Cep-WebCam</tds:Model><tds:FirmwareVersion>2.1</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
+                case "GetDeviceInformation":a="<tds:Manufacturer>MYO</tds:Manufacturer><tds:Model>Cep-WebCam</tds:Model><tds:FirmwareVersion>2.2</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
                 case "GetSystemDateAndTime":a=dateTime();break;
                 case "GetCapabilities":a=capabilities();break;
                 case "GetServices":
-                    a="<tds:Service><tds:Namespace>"+DEVICE+"</tds:Namespace><tds:XAddr>"+device+"</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>0</tt:Minor></tds:Version></tds:Service><tds:Service><tds:Namespace>"+MEDIA+"</tds:Namespace><tds:XAddr>"+media+"</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>0</tt:Minor></tds:Version></tds:Service>";break;
-                case "GetServiceCapabilities":a="<tds:Capabilities><tds:Network IPFilter=\"false\" ZeroConfiguration=\"false\" IPVersion6=\"false\" DynDNS=\"false\"/><tds:Security HTTPDigest=\"true\" UsernameToken=\"false\" TLS1.2=\"false\"/><tds:System DiscoveryResolve=\"true\" DiscoveryBye=\"true\" RemoteDiscovery=\"false\"/></tds:Capabilities>";break;
+                    String dc="true".equalsIgnoreCase(value(op,"IncludeCapability"))?"<tds:Capabilities><tds:Capabilities>"+deviceCaps()+"</tds:Capabilities></tds:Capabilities>":"",mc="true".equalsIgnoreCase(value(op,"IncludeCapability"))?"<tds:Capabilities><trt:Capabilities>"+mediaCaps()+"</trt:Capabilities></tds:Capabilities>":"";
+                    a="<tds:Service><tds:Namespace>"+DEVICE+"</tds:Namespace><tds:XAddr>"+device+"</tds:XAddr>"+dc+"<tds:Version><tt:Major>2</tt:Major><tt:Minor>0</tt:Minor></tds:Version></tds:Service><tds:Service><tds:Namespace>"+MEDIA+"</tds:Namespace><tds:XAddr>"+media+"</tds:XAddr>"+mc+"<tds:Version><tt:Major>2</tt:Major><tt:Minor>0</tt:Minor></tds:Version></tds:Service>";break;
+                case "GetServiceCapabilities":a="<tds:Capabilities>"+deviceCaps()+"</tds:Capabilities>";break;
                 case "GetScopes":for(String scope:SCOPES.split(" "))a+="<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>"+scope+"</tt:ScopeItem></tds:Scopes>";break;
                 case "GetEndpointReference":a="<tds:GUID>urn:uuid:"+id+"</tds:GUID>";break;
                 case "GetHostname":a="<tds:HostnameInformation><tt:FromDHCP>false</tt:FromDHCP><tt:Name>MYO-Cep-WebCam</tt:Name></tds:HostnameInformation>";break;
@@ -103,16 +145,16 @@ final class OnvifSoap {
         }else if(MEDIA.equals(ns)){
             p="trt";String token=value(op,"ProfileToken");
             switch(name){
-                case "GetServiceCapabilities":a="<trt:Capabilities><trt:ProfileCapabilities MaximumNumberOfProfiles=\"8\"/><trt:StreamingCapabilities RTPMulticast=\"false\" RTP_TCP=\"false\" RTP_RTSP_TCP=\"true\"/></trt:Capabilities>";break;
-                case "GetProfiles":for(Map.Entry<String,String> e:profiles.entrySet())a+=profile("Profiles",e.getKey(),e.getValue());break;
+                case "GetServiceCapabilities":a="<trt:Capabilities>"+mediaCaps()+"</trt:Capabilities>";break;
+                case "GetProfiles":for(Map.Entry<String,Profile> e:profiles.entrySet())a+=profile("Profiles",e.getKey(),e.getValue());break;
                 case "GetProfile":if(!profiles.containsKey(token))throw new IOException("Unknown profile");a=profile("Profile",token,profiles.get(token));break;
                 case "CreateProfile":
                     if(profiles.size()>=8)throw new IOException("Maximum profiles");
                     token=value(op,"Token");if(token.isEmpty())token="profile-"+UUID.randomUUID();
-                    if(!token.matches("[A-Za-z0-9._-]{1,80}")||profiles.containsKey(token))throw new IOException("Invalid profile");
-                    String title=value(op,"Name");if(title.length()>80)throw new IOException("Profile name");
-                    profiles.put(token,title);a=profile("Profile",token,title);break;
-                case "DeleteProfile":if(token.equals("cep-profile")||profiles.remove(token)==null)throw new IOException("Fixed/unknown profile");break;
+                    if(!token.matches("[!-~]{1,64}")||profiles.containsKey(token))throw new IOException("Invalid profile");
+                    String title=value(op,"Name").replaceAll("[\\r\\n\\t]"," ");if(title.length()>64)throw new IOException("Profile name");
+                    Profile created=new Profile(title,false,false);profiles.put(token,created);persist();a=profile("Profile",token,created);break;
+                case "DeleteProfile":if(token.equals("cep-profile")||profiles.remove(token)==null)throw new IOException("Fixed/unknown profile");persist();break;
                 case "GetVideoSources":a="<trt:VideoSources token=\"source0\"><tt:Framerate>18</tt:Framerate><tt:Resolution>"+resolution()+"</tt:Resolution></trt:VideoSources>";break;
                 case "GetVideoSourceConfigurations":case "GetCompatibleVideoSourceConfigurations":a="<trt:Configurations token=\"source-config\">"+sourceConfig()+"</trt:Configurations>";break;
                 case "GetVideoSourceConfiguration":a="<trt:Configuration token=\"source-config\">"+sourceConfig()+"</trt:Configuration>";break;
@@ -120,13 +162,17 @@ final class OnvifSoap {
                 case "GetVideoEncoderConfiguration":a="<trt:Configuration token=\"encoder-config\">"+encoderConfig()+"</trt:Configuration>";break;
                 case "GetVideoEncoderConfigurationOptions":a="<trt:Options><tt:QualityRange><tt:Min>78</tt:Min><tt:Max>78</tt:Max></tt:QualityRange><tt:JPEG><tt:ResolutionsAvailable>"+resolution()+"</tt:ResolutionsAvailable><tt:FrameRateRange><tt:Min>18</tt:Min><tt:Max>18</tt:Max></tt:FrameRateRange><tt:EncodingIntervalRange><tt:Min>1</tt:Min><tt:Max>1</tt:Max></tt:EncodingIntervalRange></tt:JPEG></trt:Options>";break;
                 case "GetVideoSourceConfigurationOptions":a="<trt:Options><tt:BoundsRange><tt:XRange><tt:Min>0</tt:Min><tt:Max>0</tt:Max></tt:XRange><tt:YRange><tt:Min>0</tt:Min><tt:Max>0</tt:Max></tt:YRange><tt:WidthRange><tt:Min>"+width+"</tt:Min><tt:Max>"+width+"</tt:Max></tt:WidthRange><tt:HeightRange><tt:Min>"+height+"</tt:Min><tt:Max>"+height+"</tt:Max></tt:HeightRange></tt:BoundsRange><tt:VideoSourceTokensAvailable>source0</tt:VideoSourceTokensAvailable></trt:Options>";break;
-                case "AddVideoSourceConfiguration":if(!profiles.containsKey(token)||!"source-config".equals(value(op,"ConfigurationToken")))throw new IOException("Invalid source");break;
-                case "AddVideoEncoderConfiguration":if(!profiles.containsKey(token)||!"encoder-config".equals(value(op,"ConfigurationToken")))throw new IOException("Invalid encoder");break;
+                case "AddVideoSourceConfiguration":if(!profiles.containsKey(token)||!"source-config".equals(value(op,"ConfigurationToken")))throw new IOException("Invalid source");profiles.get(token).source=true;persist();break;
+                case "AddVideoEncoderConfiguration":if(!profiles.containsKey(token)||!"encoder-config".equals(value(op,"ConfigurationToken")))throw new IOException("Invalid encoder");profiles.get(token).encoder=true;persist();break;
+                case "RemoveVideoSourceConfiguration":if(!profiles.containsKey(token)||"cep-profile".equals(token))throw new IOException("Fixed/unknown profile");profiles.get(token).source=false;persist();break;
+                case "RemoveVideoEncoderConfiguration":if(!profiles.containsKey(token)||"cep-profile".equals(token))throw new IOException("Fixed/unknown profile");profiles.get(token).encoder=false;persist();break;
+                case "GetGuaranteedNumberOfVideoEncoderInstances":a="<trt:TotalNumber>1</trt:TotalNumber><trt:JPEG>1</trt:JPEG>";break;
+                case "SetSynchronizationPoint":if(!profiles.containsKey(token))throw new IOException("Unknown profile");break;
                 case "SetVideoSourceConfiguration":if(!"source0".equals(value(op,"SourceToken")))throw new IOException("Fixed source");break;
                 case "SetVideoEncoderConfiguration":
                     if(!"JPEG".equals(value(op,"Encoding"))||!String.valueOf(width).equals(value(op,"Width"))||!String.valueOf(height).equals(value(op,"Height")))throw new IOException("Only the configured JPEG resolution is supported");break;
                 case "GetStreamUri":
-                    if(!profiles.containsKey(token))throw new IOException("Unknown profile");
+                    if(!profiles.containsKey(token)||!profiles.get(token).source||!profiles.get(token).encoder)throw new IOException("Incomplete or unknown profile");
                     if("RTP-Multicast".equals(value(op,"Stream")))throw new IOException("Multicast video disabled");
                     a="<trt:MediaUri><tt:Uri>"+rtsp+"</tt:Uri><tt:InvalidAfterConnect>false</tt:InvalidAfterConnect><tt:InvalidAfterReboot>false</tt:InvalidAfterReboot><tt:Timeout>PT0S</tt:Timeout></trt:MediaUri>";break;
                 case "GetAudioSources":case "GetAudioSourceConfigurations":case "GetAudioEncoderConfigurations":case "GetMetadataConfigurations":case "GetVideoAnalyticsConfigurations":break;

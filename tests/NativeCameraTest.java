@@ -4,6 +4,9 @@ import java.net.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.*;
+import java.security.MessageDigest;
+import java.time.Instant;
 import java.nio.charset.StandardCharsets;
 import java.awt.image.BufferedImage;
 import javax.imageio.ImageIO;
@@ -31,6 +34,35 @@ public final class NativeCameraTest {
         if(code==401){String ch=c.getHeaderField("WWW-Authenticate");c.disconnect();return ch;}
         try(InputStream in=code>=400?c.getErrorStream():c.getInputStream()){return new String(in.readAllBytes(),StandardCharsets.UTF_8);}finally{c.disconnect();}
     }
+    static String wsSoap(String ns,String op,String inner,String user,String password,byte[] nonce,String created)throws Exception{
+        MessageDigest sha=MessageDigest.getInstance("SHA-1");sha.update(nonce);sha.update(created.getBytes(StandardCharsets.UTF_8));sha.update(password.getBytes(StandardCharsets.UTF_8));
+        String p=Base64.getEncoder().encodeToString(sha.digest()),n=Base64.getEncoder().encodeToString(nonce);
+        return soap(ns,op,inner).replace("<s:Body>","<s:Header><sec:Security xmlns:sec=\""+WsUsernameToken.WSSE+"\" xmlns:u=\""+WsUsernameToken.WSU+"\"><sec:UsernameToken><sec:Username>"+user+"</sec:Username><sec:Password Type=\""+WsUsernameToken.DIGEST+"\">"+p+"</sec:Password><sec:Nonce EncodingType=\""+WsUsernameToken.BASE64+"\">"+n+"</sec:Nonce><u:Created>"+created+"</u:Created></sec:UsernameToken></sec:Security></s:Header><s:Body>");
+    }
+    static String call(NativeCameraServer s,String path,String operation,String inner)throws Exception{
+        String ns=path.contains("media")?OnvifSoap.MEDIA:OnvifSoap.DEVICE;
+        String body=soap(ns,operation,inner),c=http(s,path,null,body,401);
+        return http(s,path,digest(c,"POST",path,"MYO-test","9fe81242ac018ded",true),body,200);
+    }
+    static Resp rawResponse(BufferedReader in)throws Exception{
+        Resp r=new Resp();r.status=in.readLine();check(r.status!=null,"HTTP response");
+        while(true){String l=in.readLine();if(l==null||l.isEmpty())break;int i=l.indexOf(':');r.headers.put(l.substring(0,i).toLowerCase(Locale.US),l.substring(i+1).trim());}
+        int n=Integer.parseInt(r.headers.getOrDefault("content-length","0"));char[] body=new char[n];int c=0;while(c<n){int v=in.read(body,c,n-c);if(v<0)break;c+=v;}r.body=new String(body,0,c);return r;
+    }
+    static void expectAndKeepAlive(NativeCameraServer s)throws Exception{
+        String path="/onvif/media_service",body=soap(OnvifSoap.MEDIA,"GetProfiles","");
+        byte[] b=body.getBytes(StandardCharsets.UTF_8);String host=s.net.address.getHostAddress()+":"+s.http.getLocalPort();
+        try(Socket socket=new Socket(s.net.address,s.http.getLocalPort())){
+            socket.setSoTimeout(3000);OutputStream out=socket.getOutputStream();BufferedReader in=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
+            String head="POST "+path+" HTTP/1.1\r\nHost: "+host+"\r\nContent-Type: application/soap+xml\r\nContent-Length: "+b.length+"\r\n";
+            out.write((head+"Expect: 100-continue\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.flush();
+            check(rawResponse(in).status.contains("100 Continue"),"HTTP Expect 100");
+            out.write(b);out.flush();Resp denied=rawResponse(in);check(denied.status.contains("401"),"HTTP challenge on persistent socket");
+            String auth=digest(denied.headers.get("www-authenticate"),"POST","http://"+host+path,"MYO-test","9fe81242ac018ded",true);
+            out.write((head+"Authorization: "+auth+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));out.write(b);out.flush();
+            Resp ok=rawResponse(in);check(ok.status.contains("200")&&ok.body.contains("cep-profile"),"same connection digest, absolute auth URI");
+        }
+    }
     static class Resp{
         String status,body;Map<String,String> headers=new HashMap<>();
     }
@@ -42,12 +74,35 @@ public final class NativeCameraTest {
     }
     public static void main(String[] args)throws Exception{
         String pw="9fe81242ac018ded";
+        String now=Instant.now().toString();
+        byte[] nonce=new byte[16];Arrays.fill(nonce,(byte)42);
+        WsUsernameToken ws=new WsUsernameToken("MYO-test",pw);
+        String wsBody=wsSoap(OnvifSoap.MEDIA,"GetProfiles","","MYO-test",pw,nonce,now);
+        check(ws.verify(OnvifSoap.parse(wsBody.getBytes(StandardCharsets.UTF_8)))==WsUsernameToken.VALID,"WS UsernameToken password digest");
+        check(ws.verify(OnvifSoap.parse(wsBody.getBytes(StandardCharsets.UTF_8)))==WsUsernameToken.INVALID,"WS nonce replay blocked");
+        check(ws.verify(OnvifSoap.parse(wsSoap(OnvifSoap.MEDIA,"GetProfiles","","MYO-test","wrong",nonce,now).getBytes(StandardCharsets.UTF_8)))==WsUsernameToken.INVALID,"WS wrong password");
+        check(ws.verify(OnvifSoap.parse(wsSoap(OnvifSoap.MEDIA,"GetProfiles","","MYO-test",pw,nonce,Instant.now().minusSeconds(800).toString()).getBytes(StandardCharsets.UTF_8)))==WsUsernameToken.INVALID,"WS expired timestamp");
+        check(ws.verify(OnvifSoap.parse(wsBody.replace(WsUsernameToken.DIGEST,WsUsernameToken.DIGEST.replace("PasswordDigest","PasswordText")).getBytes(StandardCharsets.UTF_8)))==WsUsernameToken.INVALID,"WS plaintext password blocked");
+        byte[] utf16=soap(OnvifSoap.MEDIA,"GetProfiles","").getBytes(StandardCharsets.UTF_16LE);
+        check(OnvifSoap.operation(OnvifSoap.parse(utf16)).getLocalName().equals("GetProfiles"),"UTF16 SOAP");
+
         DigestAuth auth=new DigestAuth("cep",pw,true);
         String valid=digest(auth.challenge(),"POST","/onvif/media_service","cep",pw,true);
         check(!auth.verify(valid,"GET","/onvif/media_service"),"method protected");
         check(auth.verify(valid,"POST","/onvif/media_service"),"digest valid");
         check(!auth.verify(valid,"POST","/onvif/media_service"),"nonce count replay rejected");
         check(!auth.verify(digest(auth.challenge(),"POST","/onvif/media_service","cep","wrong",true),"POST","/onvif/media_service"),"bad password");
+        String legacy=digest(auth.challenge(),"POST","/onvif/media_service","cep",pw,false);
+        check(auth.verify(legacy,"POST","/onvif/media_service"),"legacy digest accepts valid password");
+        check(!auth.verify(legacy,"POST","/onvif/media_service"),"legacy replay rejected");
+        String absolute=digest(auth.challenge(),"POST","http://192.168.1.2:8080/onvif/media_service","cep",pw,true);
+        check(!auth.verify(absolute,"POST","/onvif/media_service","http://192.168.1.3:8080"),"wrong absolute origin rejected");
+        check(auth.verify(absolute,"POST","/onvif/media_service","http://192.168.1.2:8080"),"absolute/path equivalent");
+        String ch=auth.challenge(),d1=digest(ch,"POST","/onvif/media_service","cep",pw,true),nonce2=ch.split("nonce=\"")[1].split("\"")[0];
+        String aa1=DigestAuth.md5("cep:"+DigestAuth.REALM+":"+pw),aa2=DigestAuth.md5("POST:/onvif/media_service");
+        String d3=d1.replace("nc=00000001","nc=00000003").replace(DigestAuth.md5(aa1+":"+nonce2+":00000001:abc123:auth:"+aa2),DigestAuth.md5(aa1+":"+nonce2+":00000003:abc123:auth:"+aa2));
+        check(auth.verify(d3,"POST","/onvif/media_service")&&auth.verify(d1,"POST","/onvif/media_service")&&!auth.verify(d1,"POST","/onvif/media_service"),"parallel digest counts accepted once out of order");
+        DigestAuth restarted=new DigestAuth("cep",pw,true);check(restarted.stale(d1)&&restarted.challenge(true).contains("stale=true"),"refresh old Windows cached nonce");
         String discovery=NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","urn:uuid:request","123","http://192.168.1.2:8080/onvif/device_service",1,2);
         Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(discovery.contains("NetworkVideoTransmitter")&&discovery.contains("urn:uuid:request")&&OnvifSoap.first(d.getDocumentElement(),"ProbeMatch")!=null,"WS-Discovery reply");
         try{OnvifSoap.parse("<!DOCTYPE x [<!ENTITY d SYSTEM 'http://example.com'>]><x>&d;</x>".getBytes(StandardCharsets.UTF_8));throw new AssertionError("external entity");}catch(IOException expected){}
@@ -58,8 +113,8 @@ public final class NativeCameraTest {
         List<byte[]> packets=new ArrayList<>();int seq=frame.send(100,9000,123,(p,n)->packets.add(Arrays.copyOf(p,n)));
         check(packets.size()>1&&seq==(100+packets.size())&&packets.get(0)[17]==(byte)255&&RtpJpeg.u16(packets.get(0),22)==128,"quant tables / RTP packetization");
         check((packets.get(packets.size()-1)[1]&128)!=0&&packets.stream().allMatch(p->p.length<=1200),"last marker / MTU");
-        AtomicBoolean permit=new AtomicBoolean(false);String[] saved={null};
-        NativeCameraServer s=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),"MYO-test",pw,new NativeCameraServer.Trust(){public String known(){return saved[0];}public void save(String p){saved[0]=p;}},r->r.finish(permit.get()),0,0,false);
+        AtomicBoolean permit=new AtomicBoolean(false);String[] saved={null},catalog={null};
+        NativeCameraServer s=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),"MYO-test",pw,new NativeCameraServer.Trust(){public String known(){return saved[0];}public void save(String p){saved[0]=p;}public void clear(){saved[0]=null;}public String profiles(){return catalog[0];}public void profiles(String c){catalog[0]=c;}},r->r.finish(permit.get()),0,0,false);
         try{
             s.publish(data,640,480);
             String path="/onvif/media_service",body=soap(OnvifSoap.MEDIA,"GetProfiles","");
@@ -77,6 +132,24 @@ public final class NativeCameraTest {
             token=token.replace("nc=00000001","nc=00000002").replace(DigestAuth.md5(a1+":"+n+":00000001:abc123:auth:"+a2),DigestAuth.md5(a1+":"+n+":00000002:abc123:auth:"+a2));
             String profiles=http(s,path,token,body,200);check(profiles.contains("cep-profile")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>")&&profiles.contains("<tt:Width>640</tt:Width>"),"authenticated profile");
             check(saved[0]!=null,"trusted device persists");
+            expectAndKeepAlive(s);
+            check(http(s,"/onvif/device_service",null,soap(OnvifSoap.DEVICE,"GetServiceCapabilities",""),200).contains("HttpDigest=\"true\" UsernameToken=\"true\""),"ONVIF correctly advertises both authentication methods");
+            String created=call(s,path,"CreateProfile","<x:Name>Windows Camera</x:Name><x:Token>win-profile</x:Token>");
+            check(!created.contains("VideoEncoderConfiguration")&&created.contains("win-profile"),"new profile initially empty");
+            call(s,path,"AddVideoSourceConfiguration","<x:ProfileToken>win-profile</x:ProfileToken><x:ConfigurationToken>source-config</x:ConfigurationToken>");
+            call(s,path,"AddVideoEncoderConfiguration","<x:ProfileToken>win-profile</x:ProfileToken><x:ConfigurationToken>encoder-config</x:ConfigurationToken>");
+            check(call(s,path,"GetStreamUri","<x:ProfileToken>win-profile</x:ProfileToken>").contains(s.soap.rtsp),"Windows configured stream URI");
+            OnvifSoap restored=new OnvifSoap("127.0.0.1",8080,8554,"id","test",24,"MYO-test",new OnvifSoap.ProfileStore(){public String load(){return catalog[0];}public void save(String state){catalog[0]=state;}});
+            check(restored.response(OnvifSoap.operation(OnvifSoap.parse(soap(OnvifSoap.MEDIA,"GetProfile","<x:ProfileToken>win-profile</x:ProfileToken>").getBytes(StandardCharsets.UTF_8)))).contains("VideoEncoderConfiguration"),"profile survives application restart");
+            // Explicit two-minute pairing grant. Wrong password cannot consume it; valid WS token pairs instantly.
+            s.armPairing();check(saved[0]==null&&s.pairingSeconds()>0,"previous consent revoked, explicit short grant");
+            check(http(s,path,digest(http(s,path,null,body,401),"POST",path,"MYO-test","incorrect",true),body,401).contains("Digest"),"wrong password blocked in pairing window");
+            check(s.approvedAddress()==null&&s.pairingSeconds()>0,"bad credentials did not claim window");
+            byte[] fresh=new byte[16];Arrays.fill(fresh,(byte)73);
+            String wsRequest=wsSoap(OnvifSoap.MEDIA,"GetProfiles","","MYO-test",pw,fresh,Instant.now().toString());
+            check(http(s,path,null,wsRequest,200).contains("cep-profile")&&s.approvedAddress()!=null&&s.pairingSeconds()==0,"WS token claims explicit pairing window");
+            check(http(s,path,null,wsRequest,400).contains("NotAuthorized"),"WS replay blocked at network endpoint");
+
             s.setCaptureEpoch(10,480,848);
             s.publish(data,640,480,9);check(s.frame==null&&s.soap.width==480,"stale raw frames blocked");
             s.setCaptureEpoch(11,640,480);s.publish(data,640,480,11);check(s.frame!=null,"current capture epoch allowed");
@@ -109,6 +182,18 @@ public final class NativeCameraTest {
                 }
             }
         }finally{s.close();}
-        System.out.println("PASS: Digest password and replay, WSD XML, safe SOAP, approved ONVIF profiles, RTP/JPEG fragmentation, RTSP auth and live unicast UDP, rejected third-party destination");
+        // Parallel Windows SOAP operations wait on one phone decision instead of returning 403.
+        final java.util.concurrent.atomic.AtomicReference<PairRequest> pending=new java.util.concurrent.atomic.AtomicReference<>();
+        final CountDownLatch prompted=new CountDownLatch(1);final java.util.concurrent.atomic.AtomicInteger prompts=new java.util.concurrent.atomic.AtomicInteger();
+        NativeCameraServer parallel=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),"MYO-test",pw,new NativeCameraServer.Trust(){public String known(){return null;}public void save(String p){}},r->{prompts.incrementAndGet();pending.set(r);prompted.countDown();},0,0,false);
+        ExecutorService clients=Executors.newFixedThreadPool(2);
+        try{
+            String p="/onvif/media_service",request=soap(OnvifSoap.MEDIA,"GetProfiles","");
+            String a=digest(http(parallel,p,null,request,401),"POST",p,"MYO-test",pw,true),b=digest(http(parallel,p,null,request,401),"POST",p,"MYO-test",pw,true);
+            Future<String> one=clients.submit(()->http(parallel,p,a,request,200));check(prompted.await(2,TimeUnit.SECONDS),"phone prompt");
+            Future<String> two=clients.submit(()->http(parallel,p,b,request,200));Thread.sleep(180);pending.get().finish(true);
+            check(one.get(3,TimeUnit.SECONDS).contains("cep-profile")&&two.get(3,TimeUnit.SECONDS).contains("cep-profile")&&prompts.get()==1,"parallel requests share one authenticated approval");
+        }finally{parallel.close();clients.shutdownNow();}
+        System.out.println("PASS: HTTP Digest/qop/legacy/absolute URI, WS-Security nonce and timestamp, keep-alive and Expect 100, parallel/explicit pairing, persistent ONVIF profiles, RTP/JPEG, RTSP auth, local UDP, third-party destinations blocked");
     }
 }

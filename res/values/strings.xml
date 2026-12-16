@@ -1,3 +1,3 @@
 <resources>
- <string name="app_description">MYO (Cep-WebCam) — telefonun ön veya arka kamerasını yerel Wi-Fi üzerinden Windows ağ kamerası olarak kullanın. Kamera kullanıcı adını ve parolasını telefondan belirleyin; dikey veya yatay görüntü, çevrimdışı kişi ayrımı ve yerel resimli arka plan seçin. Bulut, dış sunucu veya analiz servisi kullanılmaz.</string>
+ <string name="app_description">MYO (Cep-WebCam) — telefonun ön veya arka kamerasını yerel Wi-Fi üzerinden Windows ağ kamerası olarak kullanın. Kamera kullanıcı adını ve parolasını telefondan belirleyin; dikey veya yatay görüntü, çevrimdışı kişi ayrımı ve yerel resimli arka plan seçin. Windows eşleştirme iznini telefondan açın; bağlantı durumunu görün. Önizlemeye çift dokunarak tam ekrana geçin ve geri dönün. Bulut, dış sunucu veya analiz servisi kullanılmaz.</string>
 </resources>

@@ -5,47 +5,82 @@ import java.security.*;
 import java.util.*;
 import java.util.regex.*;
 
-/** Digest authentication compatible with native Windows ONVIF/RTSP clients.
- * No plaintext password is sent to the network.
- */
+/** HTTP and RTSP digest, including legacy clients; never accepts Basic authentication. */
 final class DigestAuth {
     static final String REALM="Cep WebCam";
-    private final String username,password,nonce;
-    private final boolean requireQop;
-    private final LinkedHashMap<String,Long> counters=new LinkedHashMap<>();
-    private static final Pattern FIELD=Pattern.compile("(?:^|,)[ \\t]*([A-Za-z0-9_-]+)[ \\t]*=[ \\t]*(?:\"([^\"]*)\"|([^, \\t]+))");
-    DigestAuth(String user,String password,boolean requireQop){
-        this.username=user;this.password=password;this.requireQop=requireQop;
-        byte[] b=new byte[24];new SecureRandom().nextBytes(b);nonce=hex(b);
+    private static final long TTL=300_000_000_000L;
+    private final String username,password;
+    private final boolean offerQop;
+    private final SecureRandom random=new SecureRandom();
+    private final LinkedHashMap<String,Nonce> nonces=new LinkedHashMap<>();
+    private static final class Nonce {
+        final long time=System.nanoTime();
+        final Map<String,Counter> counters=new HashMap<>();
+        final Set<String> legacy=new HashSet<>();
     }
-    String challenge(){return "Digest realm=\""+REALM+"\", nonce=\""+nonce+"\", algorithm=MD5"+(requireQop?", qop=\"auth\"":"");}
-    String nonce(){return nonce;}
+    /** Allow bounded out-of-order delivery of parallel authenticated requests, never a repeated count. */
+    private static final class Counter {
+        long high,bits;
+        boolean accepts(long n){return n>high||(high-n<64&&((bits>>>(int)(high-n))&1)==0);}
+        void add(long n){if(n>high){long step=n-high;bits=step>=64?1:(bits<<step)|1;high=n;}else bits|=1L<<(int)(high-n);}
+    }
+    private static final Pattern FIELD=Pattern.compile("(?:^|,)[ \\t]*([A-Za-z0-9_-]+)[ \\t]*=[ \\t]*(?:\"([^\"]*)\"|([^, \\t]+))");
+    DigestAuth(String user,String password,boolean offerQop){this.username=user;this.password=password;this.offerQop=offerQop;}
+    String challenge(){return challenge(false);}
+    synchronized String challenge(boolean stale){
+        byte[] b=new byte[24];random.nextBytes(b);String nonce=hex(b);
+        nonces.put(nonce,new Nonce());
+        while(nonces.size()>128)nonces.remove(nonces.keySet().iterator().next());
+        return "Digest realm=\""+REALM+"\", nonce=\""+nonce+"\", algorithm=MD5"+(offerQop?", qop=\"auth\"":"")+(stale?", stale=true":"");
+    }
     static String hex(byte[] b){StringBuilder out=new StringBuilder();for(byte x:b)out.append(String.format(Locale.US,"%02x",x&255));return out.toString();}
     static String md5(String text){
         try{return hex(MessageDigest.getInstance("MD5").digest(text.getBytes(StandardCharsets.UTF_8)));}
         catch(GeneralSecurityException e){throw new IllegalStateException(e);}
     }
-    synchronized boolean verify(String authorization,String method,String target){
+    // Reconnects may present a nonce cached by WinHTTP before the phone restarted.
+    synchronized boolean stale(String header){
+        if(header==null||header.length()>4096||!header.regionMatches(true,0,"Digest ",0,7))return false;
+        Matcher m=FIELD.matcher(header.substring(7));Map<String,String> f=new HashMap<>();
+        while(m.find()){if(f.put(m.group(1).toLowerCase(Locale.US),m.group(2)!=null?m.group(2):m.group(3))!=null)return false;}
+        String token=f.get("nonce");
+        if(!username.equals(f.get("username"))||!REALM.equals(f.get("realm"))||token==null||!token.matches("[a-f0-9]{48}"))return false;
+        Nonce n=nonces.get(token);
+        return n==null||System.nanoTime()-n.time>TTL;
+    }
+    // Windows can use an absolute URI in Authorization and origin form in the request (or vice versa).
+    // Only the same exact local origin/path pair is equivalent.
+    static boolean sameTarget(String signed,String actual,String origin){
+        if(signed==null)return false;
+        if(signed.equals(actual))return true;
+        if(origin==null)return false;
+        return (actual.startsWith("/")&&signed.equals(origin+actual))||(signed.startsWith("/")&&actual.equals(origin+signed));
+    }
+    boolean verify(String authorization,String method,String target){return verify(authorization,method,target,null);}
+    synchronized boolean verify(String authorization,String method,String target,String localOrigin){
         if(authorization==null||authorization.length()>4096||!authorization.regionMatches(true,0,"Digest ",0,7))return false;
         Matcher m=FIELD.matcher(authorization.substring(7));
         Map<String,String> f=new HashMap<>();
         while(m.find()){String k=m.group(1).toLowerCase(Locale.US);if(f.put(k,m.group(2)!=null?m.group(2):m.group(3))!=null)return false;}
-        if(!username.equals(f.get("username"))||!REALM.equals(f.get("realm"))||!nonce.equals(f.get("nonce"))||!target.equals(f.get("uri")))return false;
+        String signed=f.get("uri");
+        Nonce nonce=nonces.get(f.get("nonce"));
+        if(!username.equals(f.get("username"))||!REALM.equals(f.get("realm"))||nonce==null||System.nanoTime()-nonce.time>TTL||!sameTarget(signed,target,localOrigin))return false;
         String algorithm=f.get("algorithm");if(algorithm!=null&&!algorithm.equalsIgnoreCase("MD5"))return false;
         String qop=f.get("qop"),nc=f.get("nc"),cnonce=f.get("cnonce"),response=f.get("response");
         if(response==null||!response.matches("[a-fA-F0-9]{32}"))return false;
-        String a1=md5(username+":"+REALM+":"+password),a2=md5(method+":"+target);
-        long count=0;String expected;
+        String a1=md5(username+":"+REALM+":"+password),a2=md5(method+":"+signed);
+        long count=0;Counter counter=null;String expected,legacyKey=method+" "+signed;
         if(qop!=null){
-            if(!"auth".equals(qop)||nc==null||!nc.matches("[a-fA-F0-9]{8}")||cnonce==null||cnonce.length()<1||cnonce.length()>128)return false;
-            count=Long.parseLong(nc,16);if(count==0||count<=counters.getOrDefault(cnonce,0L))return false;
-            expected=md5(a1+":"+nonce+":"+nc+":"+cnonce+":auth:"+a2);
+            if(!"auth".equalsIgnoreCase(qop)||nc==null||!nc.matches("[a-fA-F0-9]{8}")||cnonce==null||cnonce.length()<1||cnonce.length()>128)return false;
+            count=Long.parseLong(nc,16);
+            counter=nonce.counters.get(cnonce);if(count==0||(counter!=null&&!counter.accepts(count))||(counter==null&&nonce.counters.size()>=128))return false;
+            expected=md5(a1+":"+f.get("nonce")+":"+nc+":"+cnonce+":"+qop+":"+a2);
         }else{
-            if(requireQop)return false;
-            expected=md5(a1+":"+nonce+":"+a2);
+            if(nonce.legacy.contains(legacyKey)||nonce.legacy.size()>=128)return false;
+            expected=md5(a1+":"+f.get("nonce")+":"+a2);
         }
         if(!MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),response.toLowerCase(Locale.US).getBytes(StandardCharsets.US_ASCII)))return false;
-        if(qop!=null){counters.put(cnonce,count);if(counters.size()>256)counters.remove(counters.keySet().iterator().next());}
+        if(qop!=null){if(counter==null){counter=new Counter();nonce.counters.put(cnonce,counter);}counter.add(count);}else nonce.legacy.add(legacyKey);
         return true;
     }
 }

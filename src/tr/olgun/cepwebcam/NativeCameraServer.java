@@ -19,7 +19,7 @@ final class NativeCameraServer implements Closeable {
     static final byte[] CRLF={13,10};
     static final String D05="http://schemas.xmlsoap.org/ws/2005/04/discovery", D09="http://docs.oasis-open.org/ws-dd/ns/discovery/2009/01";
     static final int MAX_BODY=65536;
-    interface Trust { String known(); void save(String peer); }
+    interface Trust { String known(); void save(String peer); default void clear(){} default String profiles(){return null;} default void profiles(String state){} }
     interface Prompt { void request(PairRequest request); }
     final LocalNetwork net;
     final String id,username,password;
@@ -27,17 +27,20 @@ final class NativeCameraServer implements Closeable {
     final Prompt prompt;
     final OnvifSoap soap;
     final DigestAuth httpAuth;
+    final WsUsernameToken wsAuth;
+    private long pairUntil;
+    volatile String detail="Windows kamera araması bekleniyor";
     final ServerSocket http,rtsp;
     MulticastSocket discovery;
     DatagramSocket discoveryReply;
     InetAddress group;
     final Set<Socket> sockets=Collections.synchronizedSet(new HashSet<>());
-    final ThreadPoolExecutor pool=new ThreadPoolExecutor(0,12,20,TimeUnit.SECONDS,new SynchronousQueue<>());
+    final ThreadPoolExecutor pool=new ThreadPoolExecutor(0,24,20,TimeUnit.SECONDS,new SynchronousQueue<>());
     volatile boolean closed;
     volatile InetAddress approvedPeer;
     PairRequest pending;
-    volatile long lastFailed;
-    private int failureCount;
+    private static final class Failures {int count;long last;}
+    private final LinkedHashMap<InetAddress,Failures> authFailures=new LinkedHashMap<>();
     final AtomicInteger viewers=new AtomicInteger();
     final Object frameLock=new Object();
     RtpJpeg frame;
@@ -53,7 +56,7 @@ final class NativeCameraServer implements Closeable {
     NativeCameraServer(LocalNetwork net,String id,String username,String password,Trust trust,Prompt prompt,int hp,int rp,boolean discover)throws IOException{
         if(net.localTest&&(discover||!net.address.isLoopbackAddress()))throw new IOException("Test mode must be loopback only");
         this.net=net;this.id=id;this.username=username;this.password=password;this.trust=trust;this.prompt=prompt;
-        httpAuth=new DigestAuth(username,password,true);
+        httpAuth=new DigestAuth(username,password,true);wsAuth=new WsUsernameToken(username,password);
         String peer=trust.known();
         try{if(peer!=null&&peer.matches("[0-9.]{7,15}")){
             String[] parts=peer.split("\\.");if(parts.length==4){byte[] raw=new byte[4];boolean valid=true;for(int i=0;i<4;i++){int v=Integer.parseInt(parts[i]);if(v<0||v>255)valid=false;raw[i]=(byte)v;}InetAddress a=InetAddress.getByAddress(raw);if(valid&&net.allows(a))approvedPeer=a;}
@@ -62,7 +65,7 @@ final class NativeCameraServer implements Closeable {
         try{
             h.setReuseAddress(true);r.setReuseAddress(true);
             h.bind(new InetSocketAddress(net.address,hp),8);r.bind(new InetSocketAddress(net.address,rp),8);
-            soap=new OnvifSoap(net.address.getHostAddress(),h.getLocalPort(),r.getLocalPort(),id,net.interfaceName,net.prefix,username);
+            soap=new OnvifSoap(net.address.getHostAddress(),h.getLocalPort(),r.getLocalPort(),id,net.interfaceName,net.prefix,username,new OnvifSoap.ProfileStore(){public String load(){return trust.profiles();}public void save(String state){trust.profiles(state);}});
             http=h;rtsp=r;
             if(discover)setupDiscovery();
         }catch(IOException|RuntimeException e){try{h.close();}catch(Exception ignored){}try{r.close();}catch(Exception ignored){}if(discovery!=null)discovery.close();if(discoveryReply!=null)discoveryReply.close();throw e;}
@@ -104,7 +107,7 @@ final class NativeCameraServer implements Closeable {
         String to=D09.equals(version)?addr+"/anonymous":addr+"/role/anonymous";
         boolean probe="ProbeMatches".equals(kind),resolve="ResolveMatches".equals(kind);
         String body="<a:EndpointReference><a:Address>urn:uuid:"+OnvifSoap.esc(id)+"</a:Address></a:EndpointReference>";
-        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device</d:Types><d:Scopes>"+OnvifSoap.SCOPES+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>2</d:MetadataVersion>";
+        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device</d:Types><d:Scopes>"+OnvifSoap.SCOPES+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>3</d:MetadataVersion>";
         if(probe)body="<d:ProbeMatch>"+body+"</d:ProbeMatch>";else if(resolve)body="<d:ResolveMatch>"+body+"</d:ResolveMatch>";
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\""+addr+"\" xmlns:d=\""+version+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\" xmlns:tds=\""+OnvifSoap.DEVICE+"\"><s:Header><a:Action s:mustUnderstand=\"1\">"+version+"/"+kind+"</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID>"+(relates==null?"":"<a:RelatesTo>"+OnvifSoap.esc(relates)+"</a:RelatesTo>")+"<a:To s:mustUnderstand=\"1\">"+(probe||resolve?to:(D09.equals(version)?"urn:docs-oasis-open-org:ws-dd:ns:discovery:2009:01":"urn:schemas-xmlsoap-org:ws:2005:04:discovery"))+"</a:To><d:AppSequence s:mustUnderstand=\"1\" InstanceId=\""+instance+"\" MessageNumber=\""+number+"\"/></s:Header><s:Body><d:"+kind+">"+body+"</d:"+kind+"></s:Body></s:Envelope>";
     }
@@ -166,93 +169,142 @@ final class NativeCameraServer implements Closeable {
         String method,target,version;
         Map<String,String> headers=new HashMap<>();
         byte[] body;
-        static Request readRequest(InputStream in,boolean rtsp)throws IOException{
+        static Request readRequest(InputStream in,boolean rtsp)throws IOException{return readRequest(in,rtsp,null);}
+        static Request readRequest(InputStream in,boolean rtsp,OutputStream interim)throws IOException{
             if(rtsp){
                 in.mark(1);int first=in.read();if(first<0)throw new EOFException();
                 while(first=='$'){if(in.read()<0)throw new EOFException();int x=in.read(),y=in.read();if(x<0||y<0)throw new EOFException();read(in,(x<<8)|y);in.mark(1);first=in.read();if(first<0)throw new EOFException();}in.reset();
             }
             String[] f=line(in,4096).split(" ");if(f.length!=3)throw new IOException("Request format");
             Request r=new Request();r.method=f[0];r.target=f[1];r.version=f[2];
+            if(rtsp?!r.version.equals("RTSP/1.0"):!r.version.equals("HTTP/1.1")&&!r.version.equals("HTTP/1.0"))throw new IOException("Protocol");
             int total=0;while(true){String h=line(in,4096);total+=h.length();if(h.isEmpty())break;if(total>16384)throw new IOException("Headers too long");
                 int i=h.indexOf(':');if(i<=0)throw new IOException("Header");String n=h.substring(0,i).trim().toLowerCase(Locale.US);if(r.headers.put(n,h.substring(i+1).trim())!=null&&(n.equals("host")||n.equals("content-length")||n.equals("authorization")||n.equals("transfer-encoding")))throw new IOException("Duplicate header");
             }
-            String transfer=r.headers.get("transfer-encoding");
+            String transfer=r.headers.get("transfer-encoding"),length=r.headers.get("content-length");
+            int bytes=length==null?0:Integer.parseInt(length);
+            if(bytes<0||bytes>MAX_BODY)throw new IOException("Body length");
+            if(transfer!=null&&(rtsp||!transfer.equalsIgnoreCase("chunked")||length!=null))throw new IOException("Unsupported transfer");
+            // WinHTTP/HTTP/1.1 may wait for the interim response before sending a SOAP body.
+            if(!rtsp&&interim!=null&&"100-continue".equalsIgnoreCase(r.h("expect"))&&(bytes>0||transfer!=null)){ascii(interim,"HTTP/1.1 100 Continue\r\n\r\n");interim.flush();}
             if(transfer!=null){
-                if(rtsp||!transfer.equalsIgnoreCase("chunked")||r.headers.containsKey("content-length"))throw new IOException("Unsupported transfer");
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
-                while(true){String l=line(in,128).split(";",2)[0];int n=Integer.parseInt(l.trim(),16);if(n<0||n>MAX_BODY-out.size())throw new IOException("Chunk too large");if(n==0){while(!line(in,4096).isEmpty()){}break;}out.write(read(in,n));if(!line(in,8).isEmpty())throw new IOException("Chunk terminator");}
+                while(true){String l=line(in,128).split(";",2)[0];int n=Integer.parseInt(l.trim(),16);if(n<0||n>MAX_BODY-out.size())throw new IOException("Chunk too large");
+                    if(n==0){int trailers=0;while(true){String trailer=line(in,4096);if(trailer.isEmpty())break;if((trailers+=trailer.length())>16384)throw new IOException("Trailers too long");}break;}
+                    out.write(read(in,n));if(!line(in,8).isEmpty())throw new IOException("Chunk terminator");}
                 r.body=out.toByteArray();
-            }else{String length=r.headers.get("content-length");r.body=read(in,length==null?0:Integer.parseInt(length));}
+            }else r.body=read(in,bytes);
             return r;
         }
         String h(String name){return headers.get(name);}
+        boolean keepAlive(){return "HTTP/1.1".equals(version)?"close".equalsIgnoreCase(h("connection"))==false:"keep-alive".equalsIgnoreCase(h("connection"));}
     }
     private static void ascii(OutputStream out,String str)throws IOException{out.write(str.getBytes(StandardCharsets.US_ASCII));}
-    private static void httpReply(OutputStream out,String status,String extra,String body)throws IOException{
+    private static void httpReply(OutputStream out,String status,String extra,String body,boolean keep)throws IOException{
         byte[] data=body.getBytes(StandardCharsets.UTF_8);
-        ascii(out,"HTTP/1.1 "+status+"\r\nContent-Type: application/soap+xml; charset=utf-8\r\n"+extra+"Content-Length: "+data.length+"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");out.write(data);out.flush();
+        ascii(out,"HTTP/1.1 "+status+"\r\nContent-Type: application/soap+xml; charset=utf-8\r\n"+extra+"Content-Length: "+data.length+"\r\nCache-Control: no-store\r\nConnection: "+(keep?"keep-alive":"close")+"\r\n\r\n");out.write(data);out.flush();
     }
-    private synchronized boolean locked(){
-        long now=System.nanoTime();if(failureCount>=15&&now-lastFailed>30_000_000_000L)failureCount=0;
-        return failureCount>=15;
+    private synchronized boolean locked(InetAddress peer){
+        Failures f=authFailures.get(peer);if(f==null)return false;
+        if(System.nanoTime()-f.last>30_000_000_000L){authFailures.remove(peer);return false;}return f.count>=15;
     }
-    private synchronized void failure(){failureCount++;lastFailed=System.nanoTime();}
-    private synchronized void success(){failureCount=0;}
+    private synchronized void failure(InetAddress peer){
+        Failures f=authFailures.get(peer);if(f==null){f=new Failures();authFailures.put(peer,f);}f.count++;f.last=System.nanoTime();
+        while(authFailures.size()>128)authFailures.remove(authFailures.keySet().iterator().next());
+    }
+    private synchronized void success(InetAddress peer){authFailures.remove(peer);}
+    // The user opens a short window on the phone. No unauthenticated client can claim it.
+    synchronized void armPairing(){
+        if(closed)return;
+        if(pending!=null){pending.finish(false);pending=null;}
+        approvedPeer=null;trust.clear();pairUntil=System.nanoTime()+120_000_000_000L;authFailures.clear();
+        detail="2 dakika: doğru hesapla Windows eşleştirmesi bekleniyor";
+        synchronized(rtspSockets){for(Socket socket:rtspSockets)try{socket.close();}catch(IOException ignored){}}
+    }
+    synchronized int pairingSeconds(){return pairUntil==0?0:(int)Math.max(0,(pairUntil-System.nanoTime()+999_999_999L)/1_000_000_000L);}
     private boolean pair(InetAddress peer)throws InterruptedException{
-        PairRequest request;
+        PairRequest request;boolean first=false;
         synchronized(this){
             if(closed||!net.allows(peer))return false;
             if(peer.equals(approvedPeer))return true;
-            if(pending!=null)return false;
-            request=new PairRequest(peer);pending=request;
+            if(approvedPeer!=null){detail="Başka bilgisayar kayıtlı. Yeni eşleştirme izni açın.";return false;}
+            if(pairingSeconds()>0){
+                pairUntil=0;approvedPeer=peer;trust.save(peer.getHostAddress());
+                detail="Hesap doğrulandı; bilgisayar eşleşti: "+peer.getHostAddress();return true;
+            }
+            if(pending!=null){if(!pending.peer.equals(peer))return false;request=pending;}
+            else{request=new PairRequest(peer);pending=request;first=true;detail="Hesap doğru; telefonda bağlantı onayı bekleniyor";}
         }
+        // Concurrent Windows SOAP requests from the same peer share a single decision.
         boolean yes=false;
-        try{prompt.request(request);yes=request.await();}
-        finally{request.finish(false);synchronized(this){if(pending==request){pending=null;if(yes&&!closed){approvedPeer=peer;trust.save(peer.getHostAddress());}}}}
+        try{if(first)prompt.request(request);yes=request.await();}
+        finally{
+            synchronized(this){if(pending==request){pending=null;if(yes&&!closed){approvedPeer=peer;trust.save(peer.getHostAddress());detail="Bilgisayar onaylandı: "+peer.getHostAddress();}else detail="Telefon onayı verilmedi / süre doldu";}}
+        }
         return !closed&&peer.equals(approvedPeer);
     }
     private void handleHttp(Socket socket)throws Exception{
         socket.setSoTimeout(10000);
-        Request req=Request.readRequest(new BufferedInputStream(socket.getInputStream()),false);
+        BufferedInputStream in=new BufferedInputStream(socket.getInputStream());
         OutputStream out=new BufferedOutputStream(socket.getOutputStream());
-        String expected=net.address.getHostAddress()+":"+http.getLocalPort(), host=req.h("host"), origin=req.h("origin");
-        if(!expected.equals(host)||(origin!=null&&!origin.equals("http://"+expected))||"cross-site".equalsIgnoreCase(req.h("sec-fetch-site"))){
-            httpReply(out,"403 Forbidden","",OnvifSoap.fault("Local requests only"));return;
+        for(int i=0;i<64&&!closed;i++){
+            Request req;
+            try{req=Request.readRequest(in,false,out);}catch(EOFException end){return;}
+            boolean keep=req.keepAlive()&&i<63;
+            handleHttpRequest(socket,req,out,keep);
+            if(!keep)return;
         }
-        String path=req.target.startsWith("http://"+expected+"/")?req.target.substring(("http://"+expected).length()):req.target;
+    }
+    private void challenge(OutputStream out,boolean keep)throws IOException{challenge(out,keep,false);}
+    private void challenge(OutputStream out,boolean keep,boolean stale)throws IOException{
+        httpReply(out,"401 Unauthorized","WWW-Authenticate: "+httpAuth.challenge(stale)+"\r\n","",keep);
+    }
+    private void handleHttpRequest(Socket socket,Request req,OutputStream out,boolean keep)throws Exception{
+        String expected=net.address.getHostAddress()+":"+http.getLocalPort(), origin=req.h("origin");
+        String host=req.h("host"),localOrigin="http://"+expected;
+        boolean localHost=expected.equals(host)||net.address.getHostAddress().equals(host)||("HTTP/1.0".equals(req.version)&&host==null);
+        if(!localHost||(origin!=null&&!origin.equals(localOrigin))||"cross-site".equalsIgnoreCase(req.h("sec-fetch-site"))){
+            detail="HTTP yerel adres denetimi reddedildi";
+            httpReply(out,"403 Forbidden","",OnvifSoap.fault("Local requests only"),keep);return;
+        }
+        String path=req.target.startsWith(localOrigin+"/")?req.target.substring(localOrigin.length()):req.target;
         if(!"POST".equals(req.method)||!("/onvif/device_service".equals(path)||"/onvif/media_service".equals(path))){
-            httpReply(out,"404 Not Found","",OnvifSoap.fault("ONVIF endpoint only"));return;
+            httpReply(out,"404 Not Found","",OnvifSoap.fault("ONVIF endpoint only"),keep);return;
         }
         Element op;Document document;
-        try{document=OnvifSoap.parse(req.body);String description=path.endsWith("device_service")?soap.metadata(document):null;if(description!=null){httpReply(out,"200 OK","",description);return;}op=OnvifSoap.operation(document);}catch(Exception e){httpReply(out,"400 Bad Request","",OnvifSoap.fault("Invalid SOAP"));return;}
-        String name=op.getLocalName();
-        boolean metadata=OnvifSoap.DEVICE.equals(op.getNamespaceURI())&&Arrays.asList("GetSystemDateAndTime","GetDeviceInformation","GetCapabilities","GetServices","GetScopes","GetEndpointReference").contains(name);
-        if(!metadata){
-            if(locked()){httpReply(out,"429 Too Many Requests","",OnvifSoap.fault("Try again later"));return;}
-            if(!httpAuth.verify(req.h("authorization"),req.method,req.target)){
-                if(req.h("authorization")!=null)failure();
-                httpReply(out,"401 Unauthorized","WWW-Authenticate: "+httpAuth.challenge()+"\r\n","");return;
-            }
-            success();
-            if(!pair(socket.getInetAddress())){httpReply(out,"403 Forbidden","",OnvifSoap.fault("Approve the connection on the phone"));return;}
+        try{document=OnvifSoap.parse(req.body);String description=path.endsWith("device_service")?soap.metadata(document):null;if(description!=null){httpReply(out,"200 OK","",description,keep);return;}op=OnvifSoap.operation(document);}
+        catch(Exception e){detail="ONVIF SOAP isteği okunamadı";httpReply(out,"400 Bad Request","",OnvifSoap.fault("Invalid SOAP"),keep);return;}
+        String name=op.getLocalName(),safeName=name.matches("[A-Za-z0-9]{1,80}")?name:"ONVIF";
+        String ns=op.getNamespaceURI();
+        if(!((path.endsWith("device_service")&&OnvifSoap.DEVICE.equals(ns))||(path.endsWith("media_service")&&OnvifSoap.MEDIA.equals(ns)))){
+            detail="ONVIF yanlış servis";httpReply(out,"400 Bad Request","",OnvifSoap.fault("Wrong service"),keep);return;
         }
-        // Device/Media service namespaces must match the addressed endpoint.
-        if(!((path.endsWith("device_service")&&OnvifSoap.DEVICE.equals(op.getNamespaceURI()))||(path.endsWith("media_service")&&OnvifSoap.MEDIA.equals(op.getNamespaceURI())))){
-            httpReply(out,"400 Bad Request","",OnvifSoap.fault("Wrong service"));return;
+        // Read-only discovery metadata may be read without credentials, but media/configuration always require auth.
+        boolean metadata=OnvifSoap.DEVICE.equals(ns)&&Arrays.asList("GetSystemDateAndTime","GetDeviceInformation","GetCapabilities","GetServiceCapabilities","GetServices","GetScopes","GetEndpointReference","GetHostname","GetDiscoveryMode").contains(name);
+        String authorization=req.h("authorization");
+        if(locked(socket.getInetAddress())&&!metadata){detail="Çok fazla hatalı kimlik doğrulama; 30 sn bekleyin";httpReply(out,"429 Too Many Requests","Retry-After: 30\r\n",OnvifSoap.fault("Try again later"),keep);return;}
+        boolean digest=false;
+        if(authorization!=null){
+            digest=httpAuth.verify(authorization,req.method,req.target,localOrigin);
+            if(!digest){boolean stale=httpAuth.stale(authorization);if(!stale)failure(socket.getInetAddress());detail=stale?"Windows oturum doğrulaması yenileniyor":"HTTP Digest doğrulanamadı ("+safeName+"). Hesap / Windows önbelleğini kontrol edin.";challenge(out,keep,stale);return;}
+        }
+        int ws=wsAuth.verify(document);
+        if(ws==WsUsernameToken.INVALID){
+            failure(socket.getInetAddress());detail="WS-Security doğrulanamadı ("+safeName+"). Hesap veya tarih/saat kontrol edin.";
+            httpReply(out,"400 Bad Request","",OnvifSoap.fault("Not authorized","NotAuthorized"),keep);return;
+        }
+        if(!metadata){
+            if(!digest&&ws!=WsUsernameToken.VALID){detail="Windows hesap doğrulaması bekleniyor ("+safeName+")";challenge(out,keep);return;}
+            success(socket.getInetAddress());
+            if(!pair(socket.getInetAddress())){httpReply(out,"403 Forbidden","",OnvifSoap.fault("Approve the connection on the phone","NotAuthorized"),keep);return;}
         }
         try{
             String response=soap.response(op);
-            String action=op.getNamespaceURI()+"/"+name+"Response";
-            Element message=OnvifSoap.first(document.getDocumentElement(),"MessageID");
-            if(message!=null){
-                String addr=message.getNamespaceURI();
-                if("http://www.w3.org/2005/08/addressing".equals(addr)||"http://schemas.xmlsoap.org/ws/2004/08/addressing".equals(addr)){
-                    response=response.replace("<s:Body>","<s:Header><w:Action xmlns:w=\""+addr+"\">"+OnvifSoap.esc(action)+"</w:Action><w:RelatesTo xmlns:w=\""+addr+"\">"+OnvifSoap.esc(message.getTextContent())+"</w:RelatesTo></s:Header><s:Body>");
-                }
-            }
-            httpReply(out,"200 OK","",response);
+            response=OnvifSoap.addressResponse(document,response,ns+"/"+name+"Response");
+            httpReply(out,"200 OK","",response,keep);
+            if(!metadata)detail=(digest?"HTTP Digest":"WS-Security")+" başarılı · "+safeName;
         }
-        catch(IOException e){httpReply(out,"500 Internal Server Error","",OnvifSoap.fault(e.getMessage()));}
+        catch(IOException e){detail="ONVIF işlem reddedildi: "+safeName;httpReply(out,"500 Internal Server Error","",OnvifSoap.addressResponse(document,OnvifSoap.fault(e.getMessage(),"ActionNotSupported"),"http://www.w3.org/2005/08/addressing/fault"),keep);}
     }
     static final Pattern PORTS=Pattern.compile("(?:^|;)client_port=([0-9]{1,5})-([0-9]{1,5})(?:;|$)",Pattern.CASE_INSENSITIVE);
     static final Pattern CHANNELS=Pattern.compile("(?:^|;)interleaved=([0-9]{1,3})-([0-9]{1,3})(?:;|$)",Pattern.CASE_INSENSITIVE);
@@ -269,7 +321,8 @@ final class NativeCameraServer implements Closeable {
         volatile Thread sender;
         RtpSession(Socket control,OutputStream out,String transport)throws IOException{
             this.control=control;this.out=out;this.peer=control.getInetAddress();
-            if(transport==null||!transport.toLowerCase(Locale.US).contains("unicast")||transport.toLowerCase(Locale.US).contains("multicast")||transport.toLowerCase(Locale.US).contains("destination="))throw new IOException("Unicast required");
+            if(transport==null||!transport.toLowerCase(Locale.US).contains("unicast")||transport.toLowerCase(Locale.US).contains("multicast"))throw new IOException("Unicast required");
+            for(String field:transport.split(";"))if(field.trim().toLowerCase(Locale.US).startsWith("destination=")&&!peer.getHostAddress().equals(field.trim().substring("destination=".length())))throw new IOException("Destination must be approved peer");
             tcp=transport.toUpperCase(Locale.US).startsWith("RTP/AVP/TCP");
             if(tcp){
                 Matcher m=CHANNELS.matcher(transport);if(!m.find())throw new IOException("TCP channels");channel=Integer.parseInt(m.group(1));rtcpChannel=Integer.parseInt(m.group(2));if(channel>254||rtcpChannel!=channel+1)throw new IOException("TCP channels");
@@ -289,7 +342,7 @@ final class NativeCameraServer implements Closeable {
         }
         String transport(){
             if(tcp)return "RTP/AVP/TCP;unicast;interleaved="+channel+"-"+rtcpChannel;
-            return "RTP/AVP;unicast;client_port="+rtpSocket.getPort()+"-"+rtcpSocket.getPort()+";server_port="+rtpSocket.getLocalPort()+"-"+rtcpSocket.getLocalPort()+";ssrc="+String.format(Locale.US,"%08X",ssrc);
+            return "RTP/AVP;unicast;client_port="+rtpSocket.getPort()+"-"+rtcpSocket.getPort()+";source="+net.address.getHostAddress()+";server_port="+rtpSocket.getLocalPort()+"-"+rtcpSocket.getLocalPort()+";ssrc="+String.format(Locale.US,"%08X",ssrc);
         }
         void send(byte[] data,int length,boolean rtcp)throws IOException{
             if(!playing||dead||closed||!peer.equals(approvedPeer))throw new IOException("Revoked");
@@ -330,7 +383,7 @@ final class NativeCameraServer implements Closeable {
     private void handleRtsp(Socket socket)throws Exception{
         socket.setSoTimeout(65000);
         BufferedInputStream in=new BufferedInputStream(socket.getInputStream());OutputStream out=new BufferedOutputStream(socket.getOutputStream());
-        DigestAuth auth=new DigestAuth(username,password,false);boolean authenticated=false;RtpSession session=null;
+        DigestAuth auth=new DigestAuth(username,password,true);boolean authenticated=false;RtpSession session=null;
         try{
             while(!closed){
                 Request req=Request.readRequest(in,true);
@@ -340,12 +393,12 @@ final class NativeCameraServer implements Closeable {
                 }
                 if(req.method.equals("OPTIONS")){rtspReply(out,"200 OK",cseq,"Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER, SET_PARAMETER\r\n","");continue;}
                 if(!authenticated){
-                    if(locked()){rtspReply(out,"403 Forbidden",cseq,"","");continue;}
-                    if(!auth.verify(req.h("authorization"),req.method,req.target)){
-                        if(req.h("authorization")!=null)failure();
-                        rtspReply(out,"401 Unauthorized",cseq,"WWW-Authenticate: "+auth.challenge()+"\r\n","");continue;
+                    if(locked(socket.getInetAddress())){rtspReply(out,"403 Forbidden",cseq,"","");continue;}
+                    if(!auth.verify(req.h("authorization"),req.method,req.target,"rtsp://"+net.address.getHostAddress()+":"+rtsp.getLocalPort())){
+                        boolean stale=auth.stale(req.h("authorization"));if(req.h("authorization")!=null&&!stale){failure(socket.getInetAddress());detail="RTSP Digest doğrulanamadı";}
+                        rtspReply(out,"401 Unauthorized",cseq,"WWW-Authenticate: "+auth.challenge(stale)+"\r\n","");continue;
                     }
-                    success();authenticated=pair(socket.getInetAddress());
+                    success(socket.getInetAddress());authenticated=pair(socket.getInetAddress());
                 }
                 if(!authenticated||!socket.getInetAddress().equals(approvedPeer)){rtspReply(out,"403 Forbidden",cseq,"","");continue;}
                 switch(req.method){
@@ -359,7 +412,7 @@ final class NativeCameraServer implements Closeable {
                     case "PLAY":
                         if(session==null||!validSession(req,session)){rtspReply(out,"454 Session Not Found",cseq,"","");break;}
                         rtspReply(out,"200 OK",cseq,"Session: "+session.token+"\r\nRange: npt=0.000-\r\nRTP-Info: url="+soap.rtsp+"/trackID=0;seq="+session.sequence+";rtptime="+session.tsBase+"\r\n","");
-                        session.play();break;
+                        session.play();detail="RTSP/RTP canlı yayın başladı";break;
                     case "GET_PARAMETER":case "SET_PARAMETER":
                         if(session!=null&&validSession(req,session))rtspReply(out,"200 OK",cseq,"Session: "+session.token+"\r\n","");else rtspReply(out,"454 Session Not Found",cseq,"","");break;
                     case "TEARDOWN":
@@ -373,7 +426,7 @@ final class NativeCameraServer implements Closeable {
     @Override public void close(){
         if(closed)return;closed=true;
         announce("Bye");
-        synchronized(this){if(pending!=null)pending.finish(false);approvedPeer=null;}
+        synchronized(this){if(pending!=null)pending.finish(false);approvedPeer=null;pairUntil=0;}
         try{http.close();}catch(Exception ignored){}try{rtsp.close();}catch(Exception ignored){}
         if(discovery!=null)discovery.close();if(discoveryReply!=null)discoveryReply.close();
         synchronized(sockets){for(Socket s:sockets)try{s.close();}catch(Exception ignored){}sockets.clear();}
