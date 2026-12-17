@@ -73,9 +73,9 @@ public final class MainActivity extends Activity {
         front=credentials.getBoolean("front_camera",false);portrait=credentials.getBoolean("portrait_output",false);
         windowsCompatible=credentials.getBoolean("windows_compatible",false);
         // Media profile IDs/URIs changed; never reuse cached Windows v2.3 profiles.
-        if(credentials.getInt("profile_revision",0)<37){
-            cameraId=UUID.randomUUID().toString();
-            credentials.edit().putString("id",cameraId).putInt("profile_revision",37).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
+        if(credentials.getInt("profile_revision",0)<38){
+            cameraId=UUID.randomUUID().toString();windowsCompatible=true;portrait=false;
+            credentials.edit().putBoolean("windows_compatible",true).putBoolean("portrait_output",false).putString("id",cameraId).putInt("profile_revision",38).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
         }
         preferAvc=credentials.getBoolean("prefer_avc",true);selectedHeight=credentials.getInt("output_height",720);if(selectedHeight!=480&&selectedHeight!=720&&selectedHeight!=1080)selectedHeight=720;
         effectMode=credentials.getInt("effect_mode",0);if(effectMode<0||effectMode>BackgroundMask.GRAY)effectMode=0;
@@ -400,7 +400,7 @@ public final class MainActivity extends Activity {
             if(u.equals(cameraUsername)&&p.equals(cameraPassword)){dialog.dismiss();return;}
             boolean restart=active;if(restart)shutdown("Kamera hesabı değiştiriliyor.");
             if(!LocalCredentials.write(credentials,u,p)){notifyUser("Güvenli parola kaydı başarısız. Önceki hesap korundu.");if(restart){autoArmed=true;beginWithPermission();}return;}
-            cameraUsername=u;cameraPassword=p;credentials.edit().remove("onvif_profiles").apply();
+            cameraUsername=u;cameraPassword=p;cameraId=UUID.randomUUID().toString();credentials.edit().putString("id",cameraId).remove("onvif_profiles").commit();
             showPassword=true;showCredentials();dialog.dismiss();if(restart){autoArmed=true;beginWithPermission();}notifyUser("Hesap güncellendi; Windows kamerasını yeniden eşleştirin.");
         }));dialog.show();
     }
@@ -435,9 +435,9 @@ public final class MainActivity extends Activity {
                 public void profiles(String state){credentials.edit().putString("onvif_profiles",state).apply();}
             },this::showPairRequest,false,()->net.equals(findLocal()));
             boundNetwork=net;failedNetwork=null;nextServerRetry=0;
-            // A short initial window permits just one correctly authenticated local peer.
-            // After expiry, an explicit phone decision is required.
-            server.armPairing();if(!detailsTouched)detailsExpanded=false;showCredentials();return true;
+            // While the foreground camera is open, the first correctly authenticated
+            // local peer is accepted automatically, without a Windows timeout.
+            server.armAutomaticPairing();if(!detailsTouched)detailsExpanded=false;showCredentials();return true;
         }catch(Exception e){releaseMulticast();server=null;boundNetwork=null;failedNetwork=net;nextServerRetry=now+RETRY_DELAY;return false;}
     }
     void begin(){
@@ -523,7 +523,7 @@ public final class MainActivity extends Activity {
         connection.setText(server!=null?"Wi-Fi yerel adresi: "+boundNetwork.address.getHostAddress()+(approved==null?"\n"+server.discoveryStatus():"\nOnaylanan bilgisayar: "+approved)+"\nYerel bağlantı testi: "+server.checkUrl():"Wi-Fi yayını kapalı · görüntü sadece telefonda");
         connection.setTextColor(server!=null?GREEN:MUTED);
         int seconds=server==null?0:server.pairingSeconds();
-        pairingStatus.setText(server==null?"Eşleşme durumu: yayın kapalı":(seconds>0?"Eşleştirme izni açık: "+seconds+" sn\n":"")+server.detail);
+        pairingStatus.setText(server==null?"Eşleşme durumu: yayın kapalı":(seconds>0?"Eşleştirme izni açık: "+seconds+" sn\n":"")+server.pairingStatus());
         pairingStatus.setTextColor(seconds>0||approved!=null?GREEN:MUTED);
         videoStatus.setText(server==null?"Video bağlantısı: yayın kapalı":server.videoStatus());
         armPair.setText(server!=null&&server.automaticPairing()?"Otomatik eşleştirme hazır":seconds>0?"Eşleştirme açık · "+seconds+" sn":"Windows eşleştirmesine izin ver");

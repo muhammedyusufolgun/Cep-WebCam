@@ -67,6 +67,18 @@ final class DigestAuth {
         }
         return MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),response.toLowerCase(Locale.US).getBytes(StandardCharsets.US_ASCII));
     }
+    // Diagnostic categories only: no actual username, password, digest, or URI logged.
+    synchronized String failureReason(String header,String method,String target,String origin){
+        if(header==null||header.length()>4096||!header.regionMatches(true,0,"Digest ",0,7))return "HTTP Digest biçimi desteklenmedi";
+        Matcher m=FIELD.matcher(header.substring(7));Map<String,String> f=new HashMap<>();
+        while(m.find()){if(f.put(m.group(1).toLowerCase(Locale.US),m.group(2)!=null?m.group(2):m.group(3))!=null)return "HTTP Digest alanı yinelendi";}
+        if(!username.equals(f.get("username")))return "Kullanıcı adı uyuşmuyor";
+        if(!REALM.equals(f.get("realm")))return "Windows hesap alanı uyuşmuyor";
+        if(!sameTarget(f.get("uri"),target,origin))return "HTTP Digest servis adresi uyuşmuyor";
+        if(stale(header,method,target,origin))return "Windows oturumu yeniden doğrulanıyor";
+        String alg=f.get("algorithm");if(alg!=null&&!alg.equalsIgnoreCase("MD5"))return "HTTP Digest algoritması uyuşmuyor";
+        return "HTTP Digest parola doğrulanmadı";
+    }
     // Windows can use an absolute URI in Authorization and origin form in the request (or vice versa).
     // Only the same exact local origin/path pair is equivalent.
     static boolean sameTarget(String signed,String actual,String origin){

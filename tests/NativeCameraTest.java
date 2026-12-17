@@ -170,7 +170,9 @@ public final class NativeCameraTest {
             String usbResult;try(InputStream in=usbCheck.getInputStream()){usbResult=new String(in.readAllBytes(),StandardCharsets.UTF_8);}finally{usbCheck.disconnect();}
             check(usbResult.contains("Local connection OK")&&usbResult.contains("WS-Discovery responses: 1")&&!usbResult.contains(pw)&&s.approvedAddress()==null,"reachability check exposes no credentials, video or pairing");
 
-            check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>Cep-WebCam</tds:Manufacturer>")&&s.approvedAddress()==null,"public device identity does not grant video permission");
+            String deviceChallenge=http(s,devicePath,null,deviceInfo,401);
+            check(deviceChallenge.startsWith("Digest ")&&s.approvedAddress()==null,"GetDeviceInformation requires account per ONVIF READ_SYSTEM");
+            check(http(s,devicePath,null,"",401).startsWith("Digest "),"empty HTTP authentication POST receives a Digest challenge");
             String usersOnly=soap(OnvifSoap.DEVICE,"GetUsers","");
             String usersChallengeEarly=http(s,devicePath,null,usersOnly,401);
             check(http(s,devicePath,digest(usersChallengeEarly,"POST",devicePath,"MYO-test",pw,true),usersOnly,403).contains("Approve"),"password alone cannot bypass phone approval");
@@ -198,7 +200,10 @@ public final class NativeCameraTest {
             token=token.replace("nc=00000001","nc=00000002").replace(DigestAuth.md5(a1+":"+n+":00000001:abc123:auth:"+a2),DigestAuth.md5(a1+":"+n+":00000002:abc123:auth:"+a2));
             String profiles=http(s,path,token,body,200);check(profiles.contains("cep-profile")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>")&&profiles.contains("<tt:Width>640</tt:Width>"),"authenticated profile");
             check(saved[0]!=null,"trusted device persists");
-            check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>Cep-WebCam</tds:Manufacturer>"),"authenticated device info Cep-WebCam");
+            check(call(s,devicePath,"GetDeviceInformation","").contains("<tds:Manufacturer>Cep-WebCam</tds:Manufacturer>"),"authenticated device info Cep-WebCam");
+            String timestampOnly=deviceInfo.replace("<s:Body>", "<s:Header><sec:Security xmlns:sec=\""+WsUsernameToken.WSSE+"\"><u:Timestamp xmlns:u=\""+WsUsernameToken.WSU+"\"/></sec:Security></s:Header><s:Body>");
+            String timestampChallenge=http(s,devicePath,null,deviceInfo,401);
+            check(http(s,devicePath,digest(timestampChallenge,"POST",devicePath,"MYO-test",pw,true),timestampOnly,200).contains("GetDeviceInformationResponse"),"valid HTTP Digest independent of WS-Security timestamp");
             check(http(s,devicePath,null,soap(OnvifSoap.DEVICE,"GetScopes",""),200).contains("Profile/Streaming"),"authenticated scopes");
             expectAndKeepAlive(s);
             String snapshotPath="/onvif/snapshot";
@@ -215,6 +220,8 @@ public final class NativeCameraTest {
             check(http(s,"/onvif/device_service",null,soap(OnvifSoap.DEVICE,"GetServiceCapabilities",""),200).contains("HttpDigest=\"true\" UsernameToken=\"true\""),"ONVIF correctly advertises both authentication methods");
             String created=call(s,path,"CreateProfile","<x:Name>Windows Camera</x:Name><x:Token>win-profile</x:Token>");
             check(!created.contains("VideoEncoderConfiguration")&&created.contains("win-profile"),"new profile initially empty");
+            check(call(s,path,"CreateProfile","<x:Name>Windows Camera</x:Name><x:Token>win-profile</x:Token>").contains("win-profile"),"repeated Windows CreateProfile is idempotent");
+            check(catalog[0]==null||!catalog[0].contains("win-profile"),"incomplete profile is not persisted");
             call(s,path,"AddVideoSourceConfiguration","<x:ProfileToken>win-profile</x:ProfileToken><x:ConfigurationToken>source-config</x:ConfigurationToken>");
             call(s,path,"AddVideoEncoderConfiguration","<x:ProfileToken>win-profile</x:ProfileToken><x:ConfigurationToken>encoder-config</x:ConfigurationToken>");
             check(call(s,path,"GetStreamUri","<x:ProfileToken>win-profile</x:ProfileToken>").contains(s.soap.jpegUri),"Windows configured stream URI");

@@ -1,4 +1,4 @@
-# Cep-WebCam 3.7 — yerel kablosuz bilgisayar kamerası
+# Cep-WebCam 3.8 — yerel kablosuz bilgisayar kamerası
 
 Cep-WebCam, Android telefonun ön veya arka kamerasını Windows'un yerleşik ONVIF ağ kamerası keşfiyle kullanmayı hedefler. Bu sürüm yalnızca aynı yerel Wi-Fi ağına odaklanır; USB kablolu yayın, Bluetooth veya mobil ağ üzerinden yayın yoktur. Windows'a ek program veya sürücü kurulmaz. Windows'un kendi kamera ekleme işlemi ilk eşleşmede gereklidir.
 
@@ -6,7 +6,7 @@ Cep-WebCam, Android telefonun ön veya arka kamerasını Windows'un yerleşik ON
 
 1. Cep-WebCam'i telefona yükleyin, kamera iznini verin. Telefon ve bilgisayar aynı güvenilir ev Wi-Fi ağına bağlanmalıdır (aynı özel IPv4 alt ağı). VPN kapalı olmalıdır.
 2. Uygulamayı ön planda açın. **Wi-Fi kamerası hazır** ve yerel IP gösterildiğinde Windows'ta Ayarlar → Bluetooth ve cihazlar → Kameralar menüsünü açın. Eski MYO-Cep-WebCam kaydını kaldırın.
-3. Kamera ara düğmesine basın; **Cep-WebCam** cihazını ekleyin. İstenirse telefondaki Windows bağlantı bilgileri bölümünde görülen hesap bilgilerini girin. İlk iki dakikada doğru hesabı sunan ilk yerel bilgisayar kabul edilir; sonra telefon onayı veya yeniden kısa eşleştirme izni gerekir.
+3. Kamera ara düğmesine basın; **Cep-WebCam** cihazını ekleyin. İstenirse telefondaki Windows bağlantı bilgileri bölümünde görülen hesap bilgilerini girin. Uygulama ön plandayken doğru hesabı sunan ilk yerel bilgisayar otomatik kabul edilir. Başka bir bilgisayar eklemek için telefondan yeni eşleştirme izni gerekir.
 4. Windows önizleme başlamazsa, telefondaki Windows bağlantı bilgileri bölümünde gösterilen yerel bağlantı testi adresini Windows Edge'de açın. Test sadece bağlantı durumunu ve keşif sayaçlarını gösterir; görüntü veya kimlik bilgisi içermez. Kamerayı yeniden ararken uygulamayı telefonda ön planda tutun.
 
 Modem istemci izolasyonu veya Windows ağ keşfi kısıtlamaları cihazların birbirini bulmasını önleyebilir. Güvenlik duvarını kapatmayın; yalnızca güvenilen ev ağı için gerekli yerel ağ keşfi ayarlarını kontrol edin. Windows ağ kamerası keşfi ve canlı önizlemenin fiziksel Windows 11 testi gereklidir. ONVIF sertifikasyonu iddia edilmez. Windows kendi görüntülenen cihaz adı biçimini belirleyebilir; uygulama tek cihaz adı ve keşif kapsamında Cep-WebCam sunar.
@@ -18,6 +18,10 @@ Modem istemci izolasyonu veya Windows ağ keşfi kısıtlamaları cihazların bi
 - Yalnız aynı özel IPv4 alt ağından gelen bağlantılar kabul edilir; yayın hedefi doğru kimlik bilgilerini sunmuş ve onaylanmış tek bilgisayardır. HTTP Digest, RTSP Digest ve ONVIF WS-Security doğrulaması, yerel şifreli parola deposu ve üçüncü taraf RTP hedef engeli korunur.
 - Uygulama bulut, dış sunucu, analitik, telemetri veya dış URL kullanmaz. Telefonun Wi-Fi ağı internet erişimine sahip olsa bile uygulama dış IP adreslerine bağlantı başlatmaz. Windows'un yerleşik ONVIF desteği TLS kullanmadığından görüntü uygulama düzeyinde uçtan uca şifrelenmiş değildir; yalnızca güvenilir, WPA2/WPA3 korumalı ev ağı kullanın. Alıcı bilgisayarın görüntüyü başka yere iletmesini telefon uygulaması engelleyemez.
 - Wi-Fi değişirse, VPN açılırsa, uygulama durdurulur veya arka plana geçerse canlı yayın kapanır.
+
+## v3.8 Windows eşleştirme
+
+Cihaz bilgisi sorgusunda ONVIF READ_SYSTEM Digest doğrulaması, boş HTTP kimlik doğrulama isteği, bağımsız HTTP Digest/WS-Security doğrulaması ve tekrar edilen CreateProfile çağrıları düzeltildi. Eksik ONVIF profilleri kalıcı kayda alınmaz. Windows uyumluluk modu ilk güncellemede 480p yatay MJPEG olarak başlatılır. Hesap değişikliklerinde yeni cihaz kimliği kullanılarak Windows önbelleği ayrılır.
 
 ## Kamera
 
