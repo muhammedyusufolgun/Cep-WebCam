@@ -458,6 +458,11 @@ public final class MainActivity extends Activity {
                 public String known(){return null;}
                 public void save(String peer){}
                 public void clear(){credentials.edit().remove("trusted_scope").remove("trusted_peer").apply();}
+                public long discoveryInstance(){
+                    long n=NativeCameraServer.nextDiscoveryInstance(credentials.getLong("ws_instance",0),System.currentTimeMillis()/1000);
+                    if(!credentials.edit().putLong("ws_instance",n).commit())throw new IllegalStateException("Discovery identity could not be saved");
+                    return n;
+                }
                 public String profiles(){return credentials.getString("onvif_profiles","");}
                 public void profiles(String state){credentials.edit().putString("onvif_profiles",state).apply();}
             },this::showPairRequest,false,()->net.equals(findLocal()));
@@ -558,9 +563,9 @@ public final class MainActivity extends Activity {
         if(!active&&visible&&autoArmed&&!startingPermission){beginWithPermission();}
         else if(active&&server==null&&net!=null&&autoArmed&&tryStartServer(net)){reconfigure();}
         String approved=server==null?null:server.approvedAddress();
-        usbStatus.setText(server!=null?(approved==null?"USB ağ kamerası hazır · "+boundNetwork.address.getHostAddress():(server.count()>0?"Canlı görüntü aktarılıyor":"Bilgisayar eşleşti")):(net!=null&&net.equals(failedNetwork)?"USB keşfi yeniden başlatılıyor":usbSummary(u)));
+        usbStatus.setText(server!=null?(approved==null?"USB ağ kamerası hazır · "+boundNetwork.address.getHostAddress()+"\n"+server.discoveryStatus():(server.count()>0?"Canlı görüntü aktarılıyor":"Bilgisayar eşleşti")):(net!=null&&net.equals(failedNetwork)?"USB keşfi yeniden başlatılıyor":usbSummary(u)));
         usbStatus.setTextColor(server!=null?GREEN:MUTED);
-        connection.setText(server!=null?"USB yerel adresi: "+boundNetwork.address.getHostAddress()+(approved==null?"\nWindows Kamera ara işlemine hazır":"\nOnaylanan bilgisayar: "+approved):"USB yayını kapalı · görüntü sadece telefonda");
+        connection.setText(server!=null?"USB yerel adresi: "+boundNetwork.address.getHostAddress()+(approved==null?"\n"+server.discoveryStatus():"\nOnaylanan bilgisayar: "+approved)+"\nUSB bağlantı testi: "+server.checkUrl():"USB yayını kapalı · görüntü sadece telefonda");
         connection.setTextColor(server!=null?GREEN:MUTED);
         int seconds=server==null?0:server.pairingSeconds();
         pairingStatus.setText(server==null?"Eşleşme durumu: yayın kapalı":(seconds>0?"Eşleştirme izni açık: "+seconds+" sn\n":"")+server.detail);

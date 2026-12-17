@@ -72,7 +72,31 @@ public final class NativeCameraTest {
         while(true){String l=in.readLine();if(l==null||l.isEmpty())break;int i=l.indexOf(':');r.headers.put(l.substring(0,i).toLowerCase(Locale.US),l.substring(i+1).trim());}
         int n=Integer.parseInt(r.headers.getOrDefault("content-length","0"));char[] body=new char[n];int curr=0;while(curr<n){int v=in.read(body,curr,n-curr);if(v<0)break;curr+=v;}r.body=new String(body,0,curr);return r;
     }
+    static void discoveryUdpTest()throws Exception{
+        // Real UDP sockets on loopback only; no camera frame or external peer.
+        NativeCameraServer s=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),"cep","test123456789",new NativeCameraServer.Trust(){public String known(){return null;}public void save(String p){}},r->r.finish(false),0,0,true,false,()->true);
+        try(MulticastSocket client=new MulticastSocket(new InetSocketAddress(InetAddress.getByName("127.0.0.2"),0))){
+            s.startAdvertisement();
+            long until=System.nanoTime()+5_000_000_000L;
+            while(s.discoveryReply==null&&System.nanoTime()<until)Thread.sleep(25);
+            check(s.discoveryReply!=null,"UDP discovery setup");
+            client.setSoTimeout(2500);client.setNetworkInterface(NetworkInterface.getByName("lo"));client.setTimeToLive(1);
+            for(String version:new String[]{NativeCameraServer.D05,NativeCameraServer.D09}){
+                String probe="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://www.w3.org/2005/08/addressing\" xmlns:d=\""+version+"\"><s:Header><a:MessageID>urn:uuid:loopback-probe</a:MessageID></s:Header><s:Body><d:Probe/></s:Body></s:Envelope>";
+                byte[] request=probe.getBytes(StandardCharsets.UTF_8);
+                client.send(new DatagramPacket(request,request.length,NativeCameraServer.D05.equals(version)?s.group:s.net.address,NativeCameraServer.D05.equals(version)?NativeCameraServer.DISCOVERY_PORT:s.discoveryReply.getLocalPort()));
+                DatagramPacket first=new DatagramPacket(new byte[16000],16000),second=new DatagramPacket(new byte[16000],16000);
+                client.receive(first);client.receive(second);
+                String one=new String(first.getData(),0,first.getLength(),StandardCharsets.UTF_8),two=new String(second.getData(),0,second.getLength(),StandardCharsets.UTF_8);
+                check(first.getAddress().equals(s.net.address)&&one.contains("ProbeMatches")&&one.contains("urn:uuid:loopback-probe")&&one.equals(two),"same-ID UDP discovery reply and retry");
+            }
+            check(s.probeReplies.get()==2&&s.approvedAddress()==null,"UDP discovery does not authenticate peer");
+            System.out.println("PASS: real loopback multicast/unicast UDP discovery for both versions, same-ID retransmission, no pairing grant.");
+        }finally{s.close();}
+    }
     public static void main(String[] args)throws Exception{
+        check(NativeCameraServer.nextDiscoveryInstance(1000,1000)==1001&&NativeCameraServer.nextDiscoveryInstance(1000,900)==1001&&NativeCameraServer.nextDiscoveryInstance(1000,1100)==1100,"persistent monotonic discovery generation");
+        discoveryUdpTest();
         String pw="9fe81242ac018ded";
         String now=Instant.now().toString();
         byte[] nonce=new byte[16];Arrays.fill(nonce,(byte)42);
@@ -137,6 +161,15 @@ public final class NativeCameraTest {
                 check(s.approvedAddress()==null,"unauthenticated discovery cannot pair");
             }
             s.startAdvertisement();check(s.discoverable(),"discovery independent of video encoder");
+            String directedProbe="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\" xmlns:d=\""+NativeCameraServer.D05+"\"><s:Header><a:MessageID>urn:uuid:directed-probe</a:MessageID></s:Header><s:Body><d:Probe/></s:Body></s:Envelope>";
+            check(http(s,"/onvif/device_service",null,directedProbe,200).contains("urn:uuid:directed-probe")&&s.approvedAddress()==null,"directed WS discovery no pairing grant");
+
+            HttpURLConnection usbCheck=(HttpURLConnection)new URL(s.checkUrl()).openConnection(Proxy.NO_PROXY);
+            usbCheck.setConnectTimeout(3000);usbCheck.setReadTimeout(3000);
+            check(usbCheck.getResponseCode()==200,"USB reachability endpoint");
+            String usbResult;try(InputStream in=usbCheck.getInputStream()){usbResult=new String(in.readAllBytes(),StandardCharsets.UTF_8);}finally{usbCheck.disconnect();}
+            check(usbResult.contains("USB local connection OK")&&usbResult.contains("WS-Discovery responses: 1")&&!usbResult.contains(pw)&&s.approvedAddress()==null,"reachability check exposes no credentials, video or pairing");
+
             check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>MYO</tds:Manufacturer>")&&s.approvedAddress()==null,"public device identity does not grant video permission");
             String usersOnly=soap(OnvifSoap.DEVICE,"GetUsers","");
             String usersChallengeEarly=http(s,devicePath,null,usersOnly,401);

@@ -1,8 +1,16 @@
-# Cep WebCam 3.4 — USB kablolu ağ kamerası
+# Cep WebCam 3.6 — USB kablolu ağ kamerası
 
 **Cep-WebCam.apk** · Muhammed Yusuf OLGUN
 
 Galaxy Z Flip7 gibi sistem USB tercihinde Web kamerası bulunmayan cihazlar için Android'in USB bağlanma (RNDIS/NCM) üzerinden oluşturduğu yerel ağda ONVIF Device/Media, WS-Discovery ve RTSP/RTP yayın geri getirildi. Wi-Fi, mobil ağ, bulut, telemetri veya ayrı PC istemcisi yoktur. Bağlantı yöntemi seçicisi yoktur; cihaz doğrudan UVC sağlıyorsa kendi sistem servisi kullanılır. Normal APK sistem USB işlevini etkinleştiremez.
+
+## v3.6 Windows yerleşik kamera keşfi
+
+WS-Discovery InstanceId her sunucu başlangıcında kalıcı ve artan biçimde oluşturulur; aynı saniye içindeki yeniden başlatmalar eski mesaj gibi görünmez. Hello ve ProbeMatches iletimleri sıralanır, metaveri sürümü ve kamera açıklaması güncellendi. Yerel HTTP directed discovery de desteklenir. Windows'a kurulan herhangi bir bileşen yoktur. Gerçek Windows 11 eşleştirme ve video önizleme testi hâlâ gereklidir; Linux döngü ağı testleri bu onayı vermez.
+
+## v3.5 keşif ve bağlantı doğrulaması
+
+UDP keşif soketleri HTTP/RTSP hizmetinden bağımsız olarak kurulup yeniden denenir. WS-Discovery yanıtları aynı mesaj kimliğiyle bir kez yeniden iletilir; ilk eşleşme öncesi duyurular sıklaştırıldı. Telefonda tek satırlık keşif aşaması bilgisi görünür. Windows Edge'de bağlantı bilgilerindeki `http://USB-IP:8080/usb-check` adresi açılırsa USB TCP erişimi, keşif yanıtı ve ONVIF aşaması birbirinden ayırt edilebilir. Test yalnızca yerel erişim durumunu verir, görüntü veya parola vermez, eşleştirme yapmaz. Kamera yayını için uygulama ön planda kalır; arka planda gizli yayın yapılmaz.
 
 ## v3.4 bağlantı değişiklikleri
 
