@@ -12,7 +12,7 @@ import org.xml.sax.InputSource;
 final class OnvifSoap {
     static final String SOAP="http://www.w3.org/2003/05/soap-envelope", DEVICE="http://www.onvif.org/ver10/device/wsdl", MEDIA="http://www.onvif.org/ver10/media/wsdl", TT="http://www.onvif.org/ver10/schema";
     static final String NS=" xmlns:s=\""+SOAP+"\" xmlns:tds=\""+DEVICE+"\" xmlns:trt=\""+MEDIA+"\" xmlns:tt=\""+TT+"\" xmlns:a=\"http://www.w3.org/2005/08/addressing\"";
-    static final String SCOPES="onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/Profile/Streaming onvif://www.onvif.org/hardware/Cep-WebCam";
+    static final String SCOPES="onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/Profile/Streaming onvif://www.onvif.org/hardware/Olgun-Kamera";
     static String scopes(boolean alias){return SCOPES+" onvif://www.onvif.org/name/Cep-WebCam";}
     static final String JPEG_CONFIG="encoder-config",AVC_CONFIG="encoder-avc",JPEG_PROFILE="cep-profile",AVC_PROFILE="cep-avc";
     static String esc(String s){return s==null?"":s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;");}
@@ -87,14 +87,18 @@ final class OnvifSoap {
         boolean modern="http://www.w3.org/2005/08/addressing".equals(addr);
         if(!modern&&!"http://schemas.xmlsoap.org/ws/2004/08/addressing".equals(addr))return null;
         String transfer=request.substring(0,request.length()-4),dpws=modern?DPWS_NEW:DPWS_OLD;
-        String mex=modern?"http://www.w3.org/2009/09/ws-mex":"http://schemas.xmlsoap.org/ws/2004/09/mex";
+        // DPWS 1.1 uses WS-Addressing 2005/08 together with WS-Transfer
+        // and WS-MetadataExchange 2004/09. The addressing version is not
+        // the metadata exchange version.
+        String mex=TRANSFER_NEW.equals(transfer)?"http://www.w3.org/2009/09/ws-mex":"http://schemas.xmlsoap.org/ws/2004/09/mex";
+        String legacyHostId=modern?"":"<dp:ServiceId>urn:uuid:"+esc(id)+"</dp:ServiceId>";
         // WS-Transfer device description is metadata only, never credentials or image content.
         String relates=esc(value(root,"MessageID")),epr="<a:EndpointReference><a:Address>urn:uuid:"+esc(id)+"</a:Address></a:EndpointReference>";
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+SOAP+"\" xmlns:a=\""+addr+"\" xmlns:mex=\""+mex+"\" xmlns:dp=\""+dpws+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\" xmlns:tds=\""+DEVICE+"\" xmlns:trt=\""+MEDIA+"\"><s:Header>"+
             "<a:Action>"+transfer+"/GetResponse</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID><a:RelatesTo>"+relates+"</a:RelatesTo><a:To>"+addr+(modern?"/anonymous":"/role/anonymous")+"</a:To></s:Header><s:Body><mex:Metadata>"+
-            "<mex:MetadataSection Dialect=\""+dpws+"/ThisModel\"><dp:ThisModel><dp:Manufacturer xml:lang=\"en-US\">Cep-WebCam</dp:Manufacturer><dp:ModelNumber>3.8</dp:ModelNumber></dp:ThisModel></mex:MetadataSection>"+
-            "<mex:MetadataSection Dialect=\""+dpws+"/ThisDevice\"><dp:ThisDevice><dp:FriendlyName xml:lang=\"en-US\">Cep-WebCam</dp:FriendlyName><dp:FirmwareVersion>3.8</dp:FirmwareVersion><dp:SerialNumber>"+esc(id)+"</dp:SerialNumber></dp:ThisDevice></mex:MetadataSection>"+
-            "<mex:MetadataSection Dialect=\""+dpws+"/Relationship\"><dp:Relationship Type=\""+dpws+"/host\"><dp:Host>"+epr+"<dp:Types>dn:NetworkVideoTransmitter</dp:Types><dp:ServiceId>urn:uuid:"+esc(id)+"</dp:ServiceId></dp:Host><dp:Hosted><a:EndpointReference><a:Address>"+esc(device)+"</a:Address></a:EndpointReference><dp:Types>tds:Device</dp:Types><dp:ServiceId>urn:cepwebcam:"+esc(id)+":device</dp:ServiceId></dp:Hosted><dp:Hosted><a:EndpointReference><a:Address>"+esc(media)+"</a:Address></a:EndpointReference><dp:Types>trt:Media</dp:Types><dp:ServiceId>urn:cepwebcam:"+esc(id)+":media</dp:ServiceId></dp:Hosted></dp:Relationship></mex:MetadataSection></mex:Metadata></s:Body></s:Envelope>";
+            "<mex:MetadataSection Dialect=\""+dpws+"/ThisModel\"><dp:ThisModel><dp:Manufacturer xml:lang=\"en-US\">Olgun</dp:Manufacturer><dp:ModelName xml:lang=\"en-US\">Camera</dp:ModelName><dp:ModelName xml:lang=\"tr-TR\">Kamera</dp:ModelName><dp:ModelNumber>3.9</dp:ModelNumber></dp:ThisModel></mex:MetadataSection>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/ThisDevice\"><dp:ThisDevice><dp:FriendlyName xml:lang=\"en-US\">Cep-WebCam</dp:FriendlyName><dp:FirmwareVersion>3.9</dp:FirmwareVersion><dp:SerialNumber>"+esc(id)+"</dp:SerialNumber></dp:ThisDevice></mex:MetadataSection>"+
+            "<mex:MetadataSection Dialect=\""+dpws+"/Relationship\"><dp:Relationship Type=\""+dpws+"/host\"><dp:Host>"+epr+"<dp:Types>dn:NetworkVideoTransmitter tds:Device dp:Device</dp:Types>"+legacyHostId+"</dp:Host><dp:Hosted><a:EndpointReference><a:Address>"+esc(device)+"</a:Address></a:EndpointReference><dp:Types>tds:Device</dp:Types><dp:ServiceId>urn:cepwebcam:"+esc(id)+":device</dp:ServiceId></dp:Hosted><dp:Hosted><a:EndpointReference><a:Address>"+esc(media)+"</a:Address></a:EndpointReference><dp:Types>trt:Media</dp:Types><dp:ServiceId>urn:cepwebcam:"+esc(id)+":media</dp:ServiceId></dp:Hosted></dp:Relationship></mex:MetadataSection></mex:Metadata></s:Body></s:Envelope>";
     }
     static String envelope(String xml){return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope"+NS+"><s:Body>"+xml+"</s:Body></s:Envelope>";}
     static String fault(String reason){return fault(reason,null);}
@@ -161,7 +165,7 @@ final class OnvifSoap {
         if(DEVICE.equals(ns)){
             p="tds";
             switch(name){
-                case "GetDeviceInformation":a="<tds:Manufacturer>Cep-WebCam</tds:Manufacturer><tds:Model></tds:Model><tds:FirmwareVersion>3.8</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
+                case "GetDeviceInformation":a="<tds:Manufacturer>Olgun</tds:Manufacturer><tds:Model>Kamera</tds:Model><tds:FirmwareVersion>3.9</tds:FirmwareVersion><tds:SerialNumber>"+esc(id)+"</tds:SerialNumber><tds:HardwareId>CepWebCam</tds:HardwareId>";break;
                 case "GetSystemDateAndTime":a=dateTime();break;
                 case "GetCapabilities":a=capabilities();NodeList categories=op.getElementsByTagNameNS("*","Category");boolean dev=false,med=false;
                     if(categories.getLength()==0){dev=true;med=true;}

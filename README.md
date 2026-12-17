@@ -1,4 +1,4 @@
-# Cep-WebCam 3.8 — yerel kablosuz bilgisayar kamerası
+# Cep-WebCam 3.9 — yerel kablosuz bilgisayar kamerası
 
 Cep-WebCam, Android telefonun ön veya arka kamerasını Windows'un yerleşik ONVIF ağ kamerası keşfiyle kullanmayı hedefler. Bu sürüm yalnızca aynı yerel Wi-Fi ağına odaklanır; USB kablolu yayın, Bluetooth veya mobil ağ üzerinden yayın yoktur. Windows'a ek program veya sürücü kurulmaz. Windows'un kendi kamera ekleme işlemi ilk eşleşmede gereklidir.
 
@@ -18,6 +18,10 @@ Modem istemci izolasyonu veya Windows ağ keşfi kısıtlamaları cihazların bi
 - Yalnız aynı özel IPv4 alt ağından gelen bağlantılar kabul edilir; yayın hedefi doğru kimlik bilgilerini sunmuş ve onaylanmış tek bilgisayardır. HTTP Digest, RTSP Digest ve ONVIF WS-Security doğrulaması, yerel şifreli parola deposu ve üçüncü taraf RTP hedef engeli korunur.
 - Uygulama bulut, dış sunucu, analitik, telemetri veya dış URL kullanmaz. Telefonun Wi-Fi ağı internet erişimine sahip olsa bile uygulama dış IP adreslerine bağlantı başlatmaz. Windows'un yerleşik ONVIF desteği TLS kullanmadığından görüntü uygulama düzeyinde uçtan uca şifrelenmiş değildir; yalnızca güvenilir, WPA2/WPA3 korumalı ev ağı kullanın. Alıcı bilgisayarın görüntüyü başka yere iletmesini telefon uygulaması engelleyemez.
 - Wi-Fi değişirse, VPN açılırsa, uygulama durdurulur veya arka plana geçerse canlı yayın kapanır.
+
+## v3.9 Windows eşleştirme
+
+DPWS 1.1 cihaz açıklamasındaki zorunlu üretici/model alanları ve WS-MetadataExchange 2004/09 ad alanı düzeltildi. Cihaz dost adı yalnızca Cep-WebCam, üretici Olgun ve model Kamera olarak ayrı sunulur. Windows, kendi arayüzünde bu alanları parantezli bir ad olarak birleştirebilir. Yerel bağlantı testi artık WSD açıklama, başarılı yetkili SOAP çağrısı ve kimlik doğrulama durumunu da gösterir; geçmiş olay günlüğü, parola veya görüntü sunmaz. Cihaz kimliği bir kez yenilenir.
 
 ## v3.8 Windows eşleştirme
 

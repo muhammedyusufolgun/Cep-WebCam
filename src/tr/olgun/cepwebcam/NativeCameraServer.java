@@ -60,7 +60,7 @@ final class NativeCameraServer implements Closeable {
     }}
     final long traceStart=System.nanoTime();
     String diagnostics(){synchronized(trace){
-        return "Yerel kamera v3.8  •  "+videoStatus()+"\n"+String.join("\n",trace);
+        return "Yerel kamera v3.9  •  "+videoStatus()+"\n"+String.join("\n",trace);
     }}
     volatile byte[] snapshot;
     volatile long snapshotTime;
@@ -71,6 +71,8 @@ final class NativeCameraServer implements Closeable {
     volatile String detail="Windows kamera araması bekleniyor";
     volatile String authenticationStatus="Henüz hesap doğrulanmadı";
     volatile String lastPairingFailure="";
+    volatile String lastControlStatus="Henüz SOAP isteği yok";
+    final AtomicInteger wsdDescriptions=new AtomicInteger(), authenticatedControls=new AtomicInteger();
     void authFailure(String reason){authenticationStatus=reason;lastPairingFailure=reason;}
     void authSuccess(){authenticationStatus="Hesap doğrulandı";}
     String pairingStatus(){return detail+"\n"+authenticationStatus+(lastPairingFailure.isEmpty()?"":"\nSon eşleşme hatası: "+lastPairingFailure);}
@@ -255,7 +257,7 @@ final class NativeCameraServer implements Closeable {
         String dpws=D09.equals(version)?OnvifSoap.DPWS_NEW:OnvifSoap.DPWS_OLD;
         boolean probe="ProbeMatches".equals(kind),resolve="ResolveMatches".equals(kind);
         String body="<a:EndpointReference><a:Address>urn:uuid:"+OnvifSoap.esc(id)+"</a:Address></a:EndpointReference>";
-        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device dp:Device</d:Types><d:Scopes>"+OnvifSoap.scopes(alias)+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>18</d:MetadataVersion>";
+        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device dp:Device</d:Types><d:Scopes>"+OnvifSoap.scopes(alias)+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>19</d:MetadataVersion>";
         if(probe)body="<d:ProbeMatch>"+body+"</d:ProbeMatch>";else if(resolve)body="<d:ResolveMatch>"+body+"</d:ResolveMatch>";
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\""+addr+"\" xmlns:d=\""+version+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\" xmlns:tds=\""+OnvifSoap.DEVICE+"\" xmlns:dp=\""+dpws+"\"><s:Header><a:Action s:mustUnderstand=\"1\">"+version+"/"+kind+"</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID>"+(relates==null?"":"<a:RelatesTo>"+OnvifSoap.esc(relates)+"</a:RelatesTo>")+"<a:To s:mustUnderstand=\"1\">"+(probe||resolve?to:(D09.equals(version)?"urn:docs-oasis-open-org:ws-dd:ns:discovery:2009:01":"urn:schemas-xmlsoap-org:ws:2005:04:discovery"))+"</a:To><d:AppSequence s:mustUnderstand=\"1\" InstanceId=\""+instance+"\" MessageNumber=\""+number+"\"/></s:Header><s:Body><d:"+kind+">"+body+"</d:"+kind+"></s:Body></s:Envelope>";
     }
@@ -464,7 +466,11 @@ final class NativeCameraServer implements Closeable {
             checkRequests.incrementAndGet();
             byte[] message=("Cep-WebCam: Local connection OK\n"
                 +"WS-Discovery responses: "+probeReplies.get()+"\n"
+                +"WSD metadata responses: "+wsdDescriptions.get()+"\n"
                 +"ONVIF requests: "+onvifRequests.get()+"\n"
+                +"Authenticated SOAP requests: "+authenticatedControls.get()+"\n"
+                +"Account: "+authenticationStatus+"\n"
+                +"SOAP: "+lastControlStatus+"\n"
                 +"RTSP connections: "+rtspRequests.get()+"\n").getBytes(StandardCharsets.UTF_8);
             ascii(out,"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "+message.length+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: "+(keep?"keep-alive":"close")+"\r\n\r\n");
             out.write(message);out.flush();return;
@@ -481,7 +487,7 @@ final class NativeCameraServer implements Closeable {
             ascii(out,"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: "+jpg.length+"\r\nCache-Control: no-store\r\nConnection: "+(keep?"keep-alive":"close")+"\r\n\r\n");out.write(jpg);out.flush();note("Snapshot 200");return;
         }
         boolean controlPath="/onvif/device_service".equals(path)||"/onvif/media_service".equals(path);
-        if(controlPath)onvifRequests.incrementAndGet();
+        if(controlPath){onvifRequests.incrementAndGet();lastControlStatus="HTTP isteği alındı";}
         if(controlPath&&("GET".equals(req.method)||"HEAD".equals(req.method))){
             String auth=req.h("authorization");InetAddress peer=socket.getInetAddress();
             if(locked(peer)){note("ONVIF HTTP kontrol 429");httpReply(out,"429 Too Many Requests","Retry-After: 30\r\n","",keep);return;}
@@ -514,12 +520,12 @@ final class NativeCameraServer implements Closeable {
                 synchronized(discoverySendLock){directed=discoveryResponse(req.body,id,soap.device,instance,messageNumber.incrementAndGet(),soap.alias);}
                 if(directed!=null){probeRequests.incrementAndGet();probeReplies.incrementAndGet();httpReply(out,"200 OK","",directed,keep);return;}
             }
-            String description=path.endsWith("device_service")?soap.metadata(document):null;if(description!=null){httpReply(out,"200 OK","",description,keep);note("WSD Get 200");return;}op=OnvifSoap.operation(document);}
-        catch(Exception e){detail="ONVIF SOAP isteği okunamadı";note("ONVIF 400 SOAP ayrıştırma");httpReply(out,"400 Bad Request","",OnvifSoap.fault("Invalid SOAP"),keep);return;}
+            String description=path.endsWith("device_service")?soap.metadata(document):null;if(description!=null){httpReply(out,"200 OK","",description,keep);wsdDescriptions.incrementAndGet();lastControlStatus="WSD cihaz bilgisi 200";note("WSD Get 200");return;}op=OnvifSoap.operation(document);}
+        catch(Exception e){lastControlStatus="SOAP biçim hatası 400";detail="ONVIF SOAP isteği okunamadı";note("ONVIF 400 SOAP ayrıştırma");httpReply(out,"400 Bad Request","",OnvifSoap.fault("Invalid SOAP"),keep);return;}
         String name=op.getLocalName(),safeName=name.matches("[A-Za-z0-9]{1,80}")?name:"ONVIF";
         String ns=op.getNamespaceURI();note("ONVIF "+safeName+" isteği");
         if(!((path.endsWith("device_service")&&OnvifSoap.DEVICE.equals(ns))||(path.endsWith("media_service")&&OnvifSoap.MEDIA.equals(ns)))){
-            detail="ONVIF yanlış servis";note("ONVIF 400 yanlış servis");httpReply(out,"400 Bad Request","",OnvifSoap.fault("Wrong service"),keep);return;
+            lastControlStatus="SOAP servis hatası 400";detail="ONVIF yanlış servis";note("ONVIF 400 yanlış servis");httpReply(out,"400 Bad Request","",OnvifSoap.fault("Wrong service"),keep);return;
         }
         // Read-only discovery metadata may be read without credentials, but media/configuration always require auth.
         boolean metadata=(OnvifSoap.DEVICE.equals(ns)&&Arrays.asList("GetSystemDateAndTime","GetCapabilities","GetServiceCapabilities","GetServices","GetEndpointReference","GetHostname","GetScopes","GetDiscoveryMode").contains(name))||(OnvifSoap.MEDIA.equals(ns)&&"GetServiceCapabilities".equals(name));
@@ -528,26 +534,26 @@ final class NativeCameraServer implements Closeable {
         boolean digest=false;
         if(authorization!=null){
             digest=httpAuth.verify(authorization,req.method,req.target,localOrigin);
-            if(!digest){boolean stale=httpAuth.stale(authorization,req.method,req.target,localOrigin);if(!stale){failure(socket.getInetAddress());authFailure(httpAuth.failureReason(authorization,req.method,req.target,localOrigin));}detail=stale?"Windows oturum doğrulaması yenileniyor":"HTTP Digest doğrulanamadı ("+safeName+"). Hesap / Windows önbelleğini kontrol edin.";note("ONVIF "+safeName+" 401 Digest");challenge(out,keep,stale);return;}
+            if(!digest){boolean stale=httpAuth.stale(authorization,req.method,req.target,localOrigin);if(!stale){failure(socket.getInetAddress());authFailure(httpAuth.failureReason(authorization,req.method,req.target,localOrigin));}detail=stale?"Windows oturum doğrulaması yenileniyor":"HTTP Digest doğrulanamadı ("+safeName+"). Hesap / Windows önbelleğini kontrol edin.";lastControlStatus=stale?"Digest oturum yenileme 401":"Digest doğrulaması reddedildi 401";note("ONVIF "+safeName+" 401 Digest");challenge(out,keep,stale);return;}
         }
         int ws=digest?WsUsernameToken.ABSENT:wsAuth.verify(document);
         if(ws==WsUsernameToken.INVALID){
             failure(socket.getInetAddress());authFailure("WS-Security kullanıcı/parola veya saat uyuşmazlığı");detail="WS-Security doğrulanamadı ("+safeName+"). Hesap veya tarih/saat kontrol edin.";
-            note("ONVIF "+safeName+" 400 WS-Security");httpReply(out,"400 Bad Request","",OnvifSoap.fault("Not authorized","NotAuthorized"),keep);return;
+            lastControlStatus="WS-Security doğrulaması reddedildi 400";note("ONVIF "+safeName+" 400 WS-Security");httpReply(out,"400 Bad Request","",OnvifSoap.fault("Not authorized","NotAuthorized"),keep);return;
         }
         if(!metadata){
-            if(!digest&&ws!=WsUsernameToken.VALID){detail="Windows hesap doğrulaması bekleniyor ("+safeName+")";note("ONVIF "+safeName+" 401");challenge(out,keep);return;}
+            if(!digest&&ws!=WsUsernameToken.VALID){detail="Windows hesap doğrulaması bekleniyor ("+safeName+")";lastControlStatus="Hesap doğrulaması istendi 401";note("ONVIF "+safeName+" 401");challenge(out,keep);return;}
             success(socket.getInetAddress());authSuccess();
-            if(!pair(socket.getInetAddress())){note("ONVIF "+safeName+" 403");httpReply(out,"403 Forbidden","",OnvifSoap.fault("Approve the connection on the phone","NotAuthorized"),keep);return;}
+            if(!pair(socket.getInetAddress())){lastControlStatus="Telefon eşleşme izni reddedildi 403";note("ONVIF "+safeName+" 403");httpReply(out,"403 Forbidden","",OnvifSoap.fault("Approve the connection on the phone","NotAuthorized"),keep);return;}
         }
         try{
             String response=soap.response(op);
             if(OnvifSoap.MEDIA.equals(ns)&&"SetSynchronizationPoint".equals(name))keyRequested.set(true);
             response=OnvifSoap.addressResponse(document,response,ns+"/"+name+"Response");
-            httpReply(out,"200 OK","",response,keep);note("ONVIF "+safeName+" 200");
+            httpReply(out,"200 OK","",response,keep);lastControlStatus=metadata?"ONVIF keşif sorgusu 200":"ONVIF yetkili sorgu 200";if(!metadata)authenticatedControls.incrementAndGet();note("ONVIF "+safeName+" 200");
             if(!metadata){detail=(digest?"HTTP Digest":"WS-Security")+" başarılı · "+safeName;authSuccess();}
         }
-        catch(IOException e){detail="ONVIF işlem reddedildi: "+safeName;lastPairingFailure=detail;note("ONVIF "+safeName+" 500");httpReply(out,"500 Internal Server Error","",OnvifSoap.addressResponse(document,OnvifSoap.fault(e.getMessage(),"ActionNotSupported"),"http://www.w3.org/2005/08/addressing/fault"),keep);}
+        catch(IOException e){lastControlStatus="ONVIF işlem desteklenmedi 500";detail="ONVIF işlem reddedildi: "+safeName;lastPairingFailure=detail;note("ONVIF "+safeName+" 500");httpReply(out,"500 Internal Server Error","",OnvifSoap.addressResponse(document,OnvifSoap.fault(e.getMessage(),"ActionNotSupported"),"http://www.w3.org/2005/08/addressing/fault"),keep);}
     }
     static final Pattern PORTS=Pattern.compile("(?:^|;)\\s*client_port=([0-9]{1,5})(?:-([0-9]{1,5}))?(?:;|$)",Pattern.CASE_INSENSITIVE);
     static final Pattern CHANNELS=Pattern.compile("(?:^|;)\\s*interleaved=([0-9]{1,3})-([0-9]{1,3})(?:;|$)",Pattern.CASE_INSENSITIVE);

@@ -73,9 +73,9 @@ public final class MainActivity extends Activity {
         front=credentials.getBoolean("front_camera",false);portrait=credentials.getBoolean("portrait_output",false);
         windowsCompatible=credentials.getBoolean("windows_compatible",false);
         // Media profile IDs/URIs changed; never reuse cached Windows v2.3 profiles.
-        if(credentials.getInt("profile_revision",0)<38){
+        if(credentials.getInt("profile_revision",0)<39){
             cameraId=UUID.randomUUID().toString();windowsCompatible=true;portrait=false;
-            credentials.edit().putBoolean("windows_compatible",true).putBoolean("portrait_output",false).putString("id",cameraId).putInt("profile_revision",38).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
+            credentials.edit().putBoolean("windows_compatible",true).putBoolean("portrait_output",false).putString("id",cameraId).putInt("profile_revision",39).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
         }
         preferAvc=credentials.getBoolean("prefer_avc",true);selectedHeight=credentials.getInt("output_height",720);if(selectedHeight!=480&&selectedHeight!=720&&selectedHeight!=1080)selectedHeight=720;
         effectMode=credentials.getInt("effect_mode",0);if(effectMode<0||effectMode>BackgroundMask.GRAY)effectMode=0;

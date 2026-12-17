@@ -168,7 +168,7 @@ public final class NativeCameraTest {
             usbCheck.setConnectTimeout(3000);usbCheck.setReadTimeout(3000);
             check(usbCheck.getResponseCode()==200,"USB reachability endpoint");
             String usbResult;try(InputStream in=usbCheck.getInputStream()){usbResult=new String(in.readAllBytes(),StandardCharsets.UTF_8);}finally{usbCheck.disconnect();}
-            check(usbResult.contains("Local connection OK")&&usbResult.contains("WS-Discovery responses: 1")&&!usbResult.contains(pw)&&s.approvedAddress()==null,"reachability check exposes no credentials, video or pairing");
+            check(usbResult.contains("Local connection OK")&&usbResult.contains("WS-Discovery responses: 1")&&!usbResult.contains(pw)&&usbResult.contains("Authenticated SOAP requests: 0")&&!usbResult.contains("MYO-test")&&s.approvedAddress()==null,"reachability check exposes no credentials, video or pairing");
 
             String deviceChallenge=http(s,devicePath,null,deviceInfo,401);
             check(deviceChallenge.startsWith("Digest ")&&s.approvedAddress()==null,"GetDeviceInformation requires account per ONVIF READ_SYSTEM");
@@ -189,7 +189,23 @@ public final class NativeCameraTest {
             check(get.getResponseCode()==200&&s.approvedAddress()==null,"authenticated probe grants no pairing/video permission");get.disconnect();
             String wsd="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\"><s:Header><a:Action>"+OnvifSoap.TRANSFER_OLD+"/Get</a:Action><a:MessageID>urn:uuid:test</a:MessageID></s:Header><s:Body/></s:Envelope>";
             String meta=http(s,"/onvif/device_service",null,wsd,200);
-            check(meta.contains("<dp:FriendlyName xml:lang=\"en-US\">Cep-WebCam</dp:FriendlyName>")&&!meta.contains("MYO-Cep-WebCam")&&!meta.contains("<dp:ModelName")&&meta.contains("urn:uuid:test")&&meta.contains(s.soap.media)&&meta.contains(s.soap.device)&&!meta.contains(pw),"WSD device metadata");
+            check(meta.contains("<dp:FriendlyName xml:lang=\"en-US\">Cep-WebCam</dp:FriendlyName>")&&!meta.contains("MYO-Cep-WebCam")&&meta.contains("<dp:ModelName xml:lang=\"en-US\">Camera</dp:ModelName>")&&meta.contains(">Olgun</dp:Manufacturer>")&&meta.contains("urn:uuid:test")&&meta.contains(s.soap.media)&&meta.contains(s.soap.device)&&!meta.contains(pw),"WSD device metadata");
+            // Windows DPWS 1.1: WS-Addressing 2005/08 plus WS-Transfer and
+            // WS-MetadataExchange from 2004/09, not WS-MEX 2009/09.
+            String modernRequest=wsd.replace("http://schemas.xmlsoap.org/ws/2004/08/addressing","http://www.w3.org/2005/08/addressing");
+            String modernMeta=http(s,devicePath,null,modernRequest,200);
+            Document modernDoc=OnvifSoap.parse(modernMeta.getBytes(StandardCharsets.UTF_8));
+            String dpws=OnvifSoap.DPWS_NEW,mex="http://schemas.xmlsoap.org/ws/2004/09/mex",wsa="http://www.w3.org/2005/08/addressing";
+            check(modernDoc.getElementsByTagNameNS(mex,"Metadata").getLength()==1&&modernDoc.getElementsByTagNameNS(mex,"MetadataSection").getLength()==3,"DPWS 1.1 metadata uses 2004 MEX namespace");
+            check(modernDoc.getElementsByTagNameNS(wsa,"Action").item(0).getTextContent().equals(OnvifSoap.TRANSFER_OLD+"/GetResponse"),"WS-Transfer response action");
+            check(modernDoc.getElementsByTagNameNS(wsa,"RelatesTo").item(0).getTextContent().equals("urn:uuid:test"),"DPWS response correlation");
+            check(modernDoc.getElementsByTagNameNS(dpws,"Manufacturer").getLength()>=1&&modernDoc.getElementsByTagNameNS(dpws,"ModelName").getLength()>=1,"mandatory DPWS model fields");
+            NodeList displayNames=modernDoc.getElementsByTagNameNS(dpws,"FriendlyName");
+            check(displayNames.getLength()==1&&displayNames.item(0).getTextContent().equals("Cep-WebCam"),"single friendly name");
+            Element host=(Element)modernDoc.getElementsByTagNameNS(dpws,"Host").item(0);
+            check(host.getElementsByTagNameNS(dpws,"ServiceId").getLength()==0&&host.getElementsByTagNameNS(dpws,"Types").item(0).getTextContent().contains("dp:Device"),"DPWS 1.1 host shape");
+            check(!modernMeta.contains(pw)&&!modernMeta.contains("MYO-test")&&s.approvedAddress()==null,"metadata gives no authentication or video");
+            check(s.wsdDescriptions.get()==2,"metadata response counter");
             String challenge=http(s,path,null,body,401);
             check(http(s,path,digest(challenge,"POST",path,"MYO-test",pw,true),body,403).contains("Approve"),"phone denied");
             permit.set(true);
@@ -200,7 +216,7 @@ public final class NativeCameraTest {
             token=token.replace("nc=00000001","nc=00000002").replace(DigestAuth.md5(a1+":"+n+":00000001:abc123:auth:"+a2),DigestAuth.md5(a1+":"+n+":00000002:abc123:auth:"+a2));
             String profiles=http(s,path,token,body,200);check(profiles.contains("cep-profile")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>")&&profiles.contains("<tt:Width>640</tt:Width>"),"authenticated profile");
             check(saved[0]!=null,"trusted device persists");
-            check(call(s,devicePath,"GetDeviceInformation","").contains("<tds:Manufacturer>Cep-WebCam</tds:Manufacturer>"),"authenticated device info Cep-WebCam");
+            check(call(s,devicePath,"GetDeviceInformation","").contains("<tds:Manufacturer>Olgun</tds:Manufacturer><tds:Model>Kamera</tds:Model>"),"authenticated device info separate manufacturer and model");
             String timestampOnly=deviceInfo.replace("<s:Body>", "<s:Header><sec:Security xmlns:sec=\""+WsUsernameToken.WSSE+"\"><u:Timestamp xmlns:u=\""+WsUsernameToken.WSU+"\"/></sec:Security></s:Header><s:Body>");
             String timestampChallenge=http(s,devicePath,null,deviceInfo,401);
             check(http(s,devicePath,digest(timestampChallenge,"POST",devicePath,"MYO-test",pw,true),timestampOnly,200).contains("GetDeviceInformationResponse"),"valid HTTP Digest independent of WS-Security timestamp");
