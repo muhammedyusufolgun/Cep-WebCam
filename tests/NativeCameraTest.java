@@ -130,7 +130,7 @@ public final class NativeCameraTest {
         check(auth.verify(d3,"POST","/onvif/media_service")&&auth.verify(d1,"POST","/onvif/media_service")&&!auth.verify(d1,"POST","/onvif/media_service"),"parallel digest counts accepted once out of order");
         DigestAuth restarted=new DigestAuth("cep",pw,true);check(restarted.stale(d1)&&restarted.challenge(true).contains("stale=true"),"refresh old Windows cached nonce");
         String discovery=NativeCameraServer.discoveryMessage(NativeCameraServer.D05,"ProbeMatches","urn:uuid:request","123","http://192.168.1.2:8080/onvif/device_service",1,2);
-        Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(discovery.contains("/name/MYO-Cep-WebCam")&&!discovery.contains("Telefon")&&discovery.contains("dp:Device"),"single named ONVIF/DPWS discovery scope");
+        Document d=OnvifSoap.parse(discovery.getBytes(StandardCharsets.UTF_8));check(discovery.contains("/name/Cep-WebCam")&&!discovery.contains("MYO-")&&!discovery.contains("Telefon")&&discovery.contains("dp:Device"),"single named ONVIF/DPWS discovery scope");
         String modern=NativeCameraServer.discoveryMessage(NativeCameraServer.D09,"ProbeMatches","id","123","http://192.168.1.2:8080/onvif/device_service",1,2,false);check(OnvifSoap.parse(modern.getBytes(StandardCharsets.UTF_8)).getDocumentElement()!=null&&modern.contains(OnvifSoap.DPWS_NEW),"modern WS-Discovery/DPWS namespace");
         for(String version:new String[]{NativeCameraServer.D05,NativeCameraServer.D09}){
             String probe="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://www.w3.org/2005/08/addressing\" xmlns:d=\""+version+"\"><s:Header><a:MessageID>urn:uuid:windows-probe</a:MessageID></s:Header><s:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter dp:Device</d:Types><d:Scopes>onvif://www.onvif.org/Profile/Streaming</d:Scopes></d:Probe></s:Body></s:Envelope>";
@@ -168,9 +168,9 @@ public final class NativeCameraTest {
             usbCheck.setConnectTimeout(3000);usbCheck.setReadTimeout(3000);
             check(usbCheck.getResponseCode()==200,"USB reachability endpoint");
             String usbResult;try(InputStream in=usbCheck.getInputStream()){usbResult=new String(in.readAllBytes(),StandardCharsets.UTF_8);}finally{usbCheck.disconnect();}
-            check(usbResult.contains("USB local connection OK")&&usbResult.contains("WS-Discovery responses: 1")&&!usbResult.contains(pw)&&s.approvedAddress()==null,"reachability check exposes no credentials, video or pairing");
+            check(usbResult.contains("Local connection OK")&&usbResult.contains("WS-Discovery responses: 1")&&!usbResult.contains(pw)&&s.approvedAddress()==null,"reachability check exposes no credentials, video or pairing");
 
-            check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>MYO</tds:Manufacturer>")&&s.approvedAddress()==null,"public device identity does not grant video permission");
+            check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>Cep-WebCam</tds:Manufacturer>")&&s.approvedAddress()==null,"public device identity does not grant video permission");
             String usersOnly=soap(OnvifSoap.DEVICE,"GetUsers","");
             String usersChallengeEarly=http(s,devicePath,null,usersOnly,401);
             check(http(s,devicePath,digest(usersChallengeEarly,"POST",devicePath,"MYO-test",pw,true),usersOnly,403).contains("Approve"),"password alone cannot bypass phone approval");
@@ -187,7 +187,7 @@ public final class NativeCameraTest {
             check(get.getResponseCode()==200&&s.approvedAddress()==null,"authenticated probe grants no pairing/video permission");get.disconnect();
             String wsd="<s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\"><s:Header><a:Action>"+OnvifSoap.TRANSFER_OLD+"/Get</a:Action><a:MessageID>urn:uuid:test</a:MessageID></s:Header><s:Body/></s:Envelope>";
             String meta=http(s,"/onvif/device_service",null,wsd,200);
-            check(meta.contains("MYO-Cep-WebCam")&&meta.contains("urn:uuid:test")&&meta.contains(s.soap.media)&&meta.contains(s.soap.device)&&!meta.contains(pw),"WSD device metadata");
+            check(meta.contains("<dp:FriendlyName xml:lang=\"en-US\">Cep-WebCam</dp:FriendlyName>")&&!meta.contains("MYO-Cep-WebCam")&&!meta.contains("<dp:ModelName")&&meta.contains("urn:uuid:test")&&meta.contains(s.soap.media)&&meta.contains(s.soap.device)&&!meta.contains(pw),"WSD device metadata");
             String challenge=http(s,path,null,body,401);
             check(http(s,path,digest(challenge,"POST",path,"MYO-test",pw,true),body,403).contains("Approve"),"phone denied");
             permit.set(true);
@@ -198,7 +198,7 @@ public final class NativeCameraTest {
             token=token.replace("nc=00000001","nc=00000002").replace(DigestAuth.md5(a1+":"+n+":00000001:abc123:auth:"+a2),DigestAuth.md5(a1+":"+n+":00000002:abc123:auth:"+a2));
             String profiles=http(s,path,token,body,200);check(profiles.contains("cep-profile")&&profiles.contains("<tt:Encoding>JPEG</tt:Encoding>")&&profiles.contains("<tt:Width>640</tt:Width>"),"authenticated profile");
             check(saved[0]!=null,"trusted device persists");
-            check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>MYO</tds:Manufacturer>"),"authenticated device info MYO");
+            check(http(s,devicePath,null,deviceInfo,200).contains("<tds:Manufacturer>Cep-WebCam</tds:Manufacturer>"),"authenticated device info Cep-WebCam");
             check(http(s,devicePath,null,soap(OnvifSoap.DEVICE,"GetScopes",""),200).contains("Profile/Streaming"),"authenticated scopes");
             expectAndKeepAlive(s);
             String snapshotPath="/onvif/snapshot";

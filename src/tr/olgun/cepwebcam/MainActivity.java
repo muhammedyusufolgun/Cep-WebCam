@@ -17,15 +17,14 @@ import java.util.*;
 public final class MainActivity extends Activity {
     final int BG=0xfff8fafc,WHITE=0xffffffff,INK=0xff0f172a,MUTED=0xff64748b,BLUE=0xff0284c7,LINE=0xffe2e8f0,DARK=0xff0b1220,GREEN=0xff15803d,RED=0xffb91c1c;
     Handler ui=new Handler(Looper.getMainLooper());
-    LinearLayout root, cablePanel, connectionDetails;
-    Button usbSettings, detailsButton, grayEffect;
-    boolean nativeOwned,detailsExpanded,detailsTouched;
-    TextView usbStatus;
-    private boolean receiverRegistered,observerRegistered,callbackRegistered;
-    private final UsbTetherMonitor tetherMonitor=new UsbTetherMonitor();
-    private final java.util.concurrent.ExecutorService tetherCallbacks=java.util.concurrent.Executors.newSingleThreadExecutor();
+    LinearLayout root, cameraPanel, connectionDetails;
+    Button wifiSettings, detailsButton, grayEffect;
+    boolean detailsExpanded,detailsTouched;
+    TextView wifiStatus;
+    private boolean receiverRegistered,callbackRegistered;
+    private android.net.wifi.WifiManager.MulticastLock multicastLock;
     private long nextServerRetry;
-    private boolean previousUsbAttached;
+
     private static final long RETRY_DELAY=2500;
     private final ConnectivityManager.NetworkCallback networkCallback=new ConnectivityManager.NetworkCallback(){
         @Override public void onAvailable(Network n){ui.post(()->{if(visible)refresh();});}
@@ -33,17 +32,7 @@ public final class MainActivity extends Activity {
         @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){ui.post(()->{if(visible)refresh();});}
         @Override public void onLinkPropertiesChanged(Network n,LinkProperties props){ui.post(()->{if(visible)refresh();});}
     };
-    private final android.database.ContentObserver dataObserver=new android.database.ContentObserver(ui){
-        @Override public void onChange(boolean selfChange){if(visible&&active)refresh();}
-    };
-    private final BroadcastReceiver usbReceiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){
-        if(!visible)return;
-        if(active&&UsbPolicy.ACTION.equals(i.getAction())&&UsbPolicy.systemOwnsCamera(usbFlag(i,"connected"),usbFlag(i,"uvc"))){shutdown("Kamera Android sistemine devredildi.");}
-        if(server!=null&&UsbPolicy.ACTION.equals(i.getAction())&&((i.hasExtra("connected")&&!usbFlag(i,"connected"))||usbFlag(i,"uvc")||!offline())){
-            shutdown("USB yayın bağlantısı kapatıldı.");failedNetwork=null;nextServerRetry=0;
-        }
-        refresh();
-    }};
+    private final BroadcastReceiver wifiReceiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(visible)refresh();}};
     TextView status, connection, address, info, previewHint, footer, effectStatus, pairingStatus, videoStatus;
     Button start,frontButton,backButton,rotateButton,armPair,revealPassword,editLogin,portraitButton,landscapeButton,normalEffect,personEffect,imageEffect,chooseImage;
     Spinner quality,codecMode;
@@ -84,9 +73,9 @@ public final class MainActivity extends Activity {
         front=credentials.getBoolean("front_camera",false);portrait=credentials.getBoolean("portrait_output",false);
         windowsCompatible=credentials.getBoolean("windows_compatible",false);
         // Media profile IDs/URIs changed; never reuse cached Windows v2.3 profiles.
-        if(credentials.getInt("profile_revision",0)<34){
+        if(credentials.getInt("profile_revision",0)<37){
             cameraId=UUID.randomUUID().toString();
-            credentials.edit().putString("id",cameraId).putInt("profile_revision",34).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
+            credentials.edit().putString("id",cameraId).putInt("profile_revision",37).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
         }
         preferAvc=credentials.getBoolean("prefer_avc",true);selectedHeight=credentials.getInt("output_height",720);if(selectedHeight!=480&&selectedHeight!=720&&selectedHeight!=1080)selectedHeight=720;
         effectMode=credentials.getInt("effect_mode",0);if(effectMode<0||effectMode>BackgroundMask.GRAY)effectMode=0;
@@ -128,13 +117,13 @@ public final class MainActivity extends Activity {
         root=col();root.setPadding(dp(16),dp(14),dp(16),dp(16));scroll.addView(root);
         screen=new FrameLayout(this);normalPanel=scroll;screen.addView(scroll,new FrameLayout.LayoutParams(-1,-1));setContentView(screen);scroll.requestApplyInsets();
         LinearLayout header=col();header.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView title=text("Cep WebCam",26,INK,true);title.setGravity(Gravity.CENTER);add(header,title);
-        TextView subtitle=text("USB kablolu bilgisayar kamerası",13,MUTED,false);subtitle.setGravity(Gravity.CENTER);add(header,subtitle);
+        TextView title=text("Cep-WebCam",26,INK,true);title.setGravity(Gravity.CENTER);add(header,title);
+        TextView subtitle=text("Kablosuz bilgisayar kamerası",13,MUTED,false);subtitle.setGravity(Gravity.CENTER);add(header,subtitle);
         add(root,header);space(root,13);
         LinearLayout statusCard=card();
-        LinearLayout sr=row();status=text("● HAZIR",12,MUTED,true);sr.addView(status,new LinearLayout.LayoutParams(0,-2,1));usbSettings=button("USB ayarları",false);usbSettings.setOnClickListener(v->openUsbSettings());sr.addView(usbSettings,new LinearLayout.LayoutParams(-2,-2));add(statusCard,sr);
-        space(statusCard,6);usbStatus=text("USB bağlantısı kontrol ediliyor…",13,MUTED,false);add(statusCard,usbStatus);add(root,statusCard);space(root,12);
-        cablePanel=col();add(root,cablePanel);
+        LinearLayout sr=row();status=text("● HAZIR",12,MUTED,true);sr.addView(status,new LinearLayout.LayoutParams(0,-2,1));wifiSettings=button("Wi-Fi ayarları",false);wifiSettings.setOnClickListener(v->openWifiSettings());sr.addView(wifiSettings,new LinearLayout.LayoutParams(-2,-2));add(statusCard,sr);
+        space(statusCard,6);wifiStatus=text("Wi-Fi bağlantısı kontrol ediliyor…",13,MUTED,false);add(statusCard,wifiStatus);add(root,statusCard);space(root,12);
+        cameraPanel=col();add(root,cameraPanel);
         previewBox=new FrameLayout(this);previewBox.setBackground(bg(DARK,0,14));previewBox.setClipToOutline(true);
         preview=new ImageView(this);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);previewBox.addView(preview,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout placeholder=col();placeholder.setGravity(Gravity.CENTER);
@@ -144,14 +133,13 @@ public final class MainActivity extends Activity {
         addPreviewSize();
         // One gesture on the actual preview; no Activity restart or camera/network interruption.
         bindPreviewTap(previewBox);
-        space(cablePanel,9);
-        info=text("Kamera hazırlanıyor",12,MUTED,false);add(cablePanel,info);space(cablePanel,13);
+        space(cameraPanel,9);
+        info=text("Kamera hazırlanıyor",12,MUTED,false);add(cameraPanel,info);space(cameraPanel,13);
         start=button("Kamerayı aç",true);start.setMinHeight(dp(48));start.setTextSize(16);start.setOnClickListener(v->{
-            if(nativeOwned){openUsbSettings();return;}
             if(active){userPaused=true;autoArmed=false;stop("Kamera durduruldu.");}else{userPaused=false;failedNetwork=null;nextServerRetry=0;autoArmed=true;beginWithPermission();}
-        });add(cablePanel,start);space(cablePanel,14);
+        });add(cameraPanel,start);space(cameraPanel,14);
         LinearLayout connectCard=card();connectionDetails=connectCard;add(connectCard,text("Bilgisayar bağlantısı",16,INK,true));space(connectCard,6);
-        connection=text("USB kablolu ağ kontrol ediliyor…",13,MUTED,false);add(connectCard,connection);space(connectCard,9);
+        connection=text("Yerel Wi-Fi ağı kontrol ediliyor…",13,MUTED,false);add(connectCard,connection);space(connectCard,9);
         address=text("",13,INK,true);address.setTextIsSelectable(false);address.setPadding(dp(11),dp(12),dp(11),dp(12));address.setBackground(bg(0xfff1f5f9,0,8));add(connectCard,address);space(connectCard,9);
         revealPassword=button("Parolayı göster / gizle",false);
         revealPassword.setOnClickListener(v->{showPassword=!showPassword;showCredentials();});
@@ -189,16 +177,16 @@ public final class MainActivity extends Activity {
         });
         LinearLayout opts=row();mirror=new Switch(this);mirror.setText("Ayna");mirror.setChecked(front);mirror.setTextColor(INK);mirror.setOnCheckedChangeListener((b,c)->{CaptureEngine e=engine;if(e!=null)e.mirror=c;});weighted(opts,mirror);gap(opts,12);
         rotateButton=button("Döndür 90°",false);rotateButton.setOnClickListener(v->{extraRotation=(extraRotation+90)%360;if(engine!=null)engine.extraRotation=extraRotation;rotateButton.setText("Döndür "+extraRotation+"°");});weighted(opts,rotateButton);add(settings,opts);
-        add(cablePanel,settings);space(cablePanel,12);
+        add(cameraPanel,settings);space(cameraPanel,12);
         cameraSelection();applyCompatibilityControls();
         LinearLayout effects=card();add(effects,text("Görüntü efektleri",16,INK,true));space(effects,8);
         LinearLayout er=row();normalEffect=button("Normal",false);personEffect=button("Sadece kişi",false);weighted(er,normalEffect);gap(er,8);weighted(er,personEffect);add(effects,er);space(effects,6);
         LinearLayout er2=row();imageEffect=button("Resimli arka plan",false);grayEffect=button("Siyah beyaz",false);weighted(er2,imageEffect);gap(er2,8);weighted(er2,grayEffect);add(effects,er2);
         grayEffect.setOnClickListener(v->setEffect(BackgroundMask.GRAY));space(effects,6);chooseImage=button("Arka plan resmi seç",false);add(effects,chooseImage);
         normalEffect.setOnClickListener(v->setEffect(BackgroundMask.NORMAL));personEffect.setOnClickListener(v->setEffect(BackgroundMask.PERSON));imageEffect.setOnClickListener(v->{if(backgroundFile().isFile())setEffect(BackgroundMask.IMAGE);else pickImage();});chooseImage.setOnClickListener(v->pickImage());
-        space(effects,6);effectStatus=text("",12,MUTED,false);add(effects,effectStatus);add(cablePanel,effects);space(cablePanel,12);updateEffectUI();
-        detailsButton=button("Bağlantı ve hesap bilgileri",false);detailsButton.setOnClickListener(v->{detailsTouched=true;detailsExpanded=!detailsExpanded;updateConnectionUI();});add(cablePanel,detailsButton);space(cablePanel,7);
-        add(cablePanel,connectCard);connectCard.setVisibility(View.GONE);space(cablePanel,12);
+        space(effects,6);effectStatus=text("",12,MUTED,false);add(effects,effectStatus);add(cameraPanel,effects);space(cameraPanel,12);updateEffectUI();
+        detailsButton=button("Bağlantı ve hesap bilgileri",false);detailsButton.setOnClickListener(v->{detailsTouched=true;detailsExpanded=!detailsExpanded;updateConnectionUI();});add(cameraPanel,detailsButton);space(cameraPanel,7);
+        add(cameraPanel,connectCard);connectCard.setVisibility(View.GONE);space(cameraPanel,12);
         space(root,13);footer=text("Muhammed Yusuf OLGUN",12,MUTED,false);footer.setGravity(Gravity.CENTER);add(root,footer);
         controls();showCredentials();applyCompatibilityControls();
     }
@@ -212,7 +200,7 @@ public final class MainActivity extends Activity {
         view.setOnClickListener(v->toggleFullScreen());
         view.setOnTouchListener((v,event)->{detector.onTouchEvent(event);return true;});
     }
-    void toggleFullScreen(){if(nativeOwned){notifyUser("Sistem kamera önizlemesini USB kamera bildiriminden açın.");return;}setFullScreen(!fullScreen);}
+    void toggleFullScreen(){setFullScreen(!fullScreen);}
     @SuppressWarnings("deprecation")
     void setFullScreen(boolean value){
         if(fullScreen==value)return;
@@ -243,13 +231,13 @@ public final class MainActivity extends Activity {
         }else openPairWindow();
     }
     void openPairWindow(){
-        if(server==null){notifyUser("Önce çevrimdışı USB bağlantısı kurulmalı.");return;}
+        if(server==null){notifyUser("Önce yerel Wi-Fi bağlantısı kurulmalı.");return;}
         if(pairingDialog!=null)pairingDialog.dismiss();
         server.armPairing();showPassword=true;showCredentials();refresh();notifyUser("Windows eşleştirmesi 2 dakika açık. Windows'ta kamerayı şimdi ekleyin.");
     }
     void addPreviewSize(){
         boolean landscape=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
-        cablePanel.addView(previewBox,new LinearLayout.LayoutParams(-1,dp(landscape?210:previewHeight())));
+        cameraPanel.addView(previewBox,new LinearLayout.LayoutParams(-1,dp(landscape?210:previewHeight())));
     }
     int previewHeight(){return portrait?340:230;}
     @Override public void onConfigurationChanged(Configuration c){
@@ -259,11 +247,11 @@ public final class MainActivity extends Activity {
     }
     void applyCompatibilityControls(){
         if(quality==null||codecMode==null||portraitButton==null||landscapeButton==null)return;
-        boolean adjust=!windowsCompatible&&!nativeOwned;
+        boolean adjust=!windowsCompatible;
         quality.setEnabled(adjust);codecMode.setEnabled(adjust);
         quality.setAlpha(adjust?1f:.45f);codecMode.setAlpha(adjust?1f:.45f);
-        portraitButton.setEnabled(!nativeOwned);landscapeButton.setEnabled(!nativeOwned);
-        portraitButton.setAlpha(nativeOwned?.45f:1f);landscapeButton.setAlpha(nativeOwned?.45f:1f);
+        portraitButton.setEnabled(true);landscapeButton.setEnabled(true);
+        portraitButton.setAlpha(1f);landscapeButton.setAlpha(1f);
     }
     void cameraSelection(){setButton(backButton,!front);setButton(frontButton,front);if(mirror!=null)mirror.setChecked(front);}
     void selectCamera(boolean value){if(front==value)return;front=value;credentials.edit().putBoolean("front_camera",front).apply();cameraSelection();reconfigure();}
@@ -303,98 +291,77 @@ public final class MainActivity extends Activity {
         return r==Surface.ROTATION_90?90:r==Surface.ROTATION_180?180:r==Surface.ROTATION_270?270:0;
     }
     void updateConnectionUI(){
-        boolean usable=!nativeOwned;
+        boolean usable=true;
         for(View v:new View[]{frontButton,backButton,rotateButton,mirror,windowsMode,normalEffect,personEffect,imageEffect,grayEffect,chooseImage}){
             v.setEnabled(usable);v.setAlpha(usable?1f:.45f);
         }
         applyCompatibilityControls();
-        detailsButton.setVisibility(nativeOwned||server==null?View.GONE:View.VISIBLE);
-        connectionDetails.setVisibility(!nativeOwned&&server!=null&&detailsExpanded?View.VISIBLE:View.GONE);
+        detailsButton.setVisibility(server==null?View.GONE:View.VISIBLE);
+        connectionDetails.setVisibility(server!=null&&detailsExpanded?View.VISIBLE:View.GONE);
         detailsButton.setText(detailsExpanded?"Bağlantı bilgilerini gizle":"Windows bağlantı bilgileri");
         armPair.setEnabled(server!=null);armPair.setAlpha(server!=null?1f:.45f);
     }
-    void openUsbSettings(){
-        // Publicly accessible Settings component where provided. No hidden API or privileged USB call.
-        Intent i=new Intent().setClassName("com.android.settings","com.android.settings.Settings$UsbDetailsActivity");
-        try{startActivity(i);}catch(Exception ignored){
-            openTetherSettings();
-            notifyUser("USB bildiriminden USB bağlanma seçeneğini etkinleştirin.");
-        }
-    }
-    void openTetherSettings(){
-        try{startActivity(new Intent("android.settings.TETHER_SETTINGS"));}catch(Exception e){
-            try{startActivity(new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS));}catch(Exception ignored){notifyUser("Android Ayarlar → Bağlantılar → Mobil Erişim Noktası ve İnternet Paylaşımı.");}
-        }
-    }
-    Intent usbState(){
-        try{
-            IntentFilter f=new IntentFilter(UsbPolicy.ACTION);
-            return Build.VERSION.SDK_INT>=33?registerReceiver(null,f,Context.RECEIVER_NOT_EXPORTED):registerReceiver(null,f);
-        }catch(Exception ignored){return null;}
-    }
-    static boolean usbFlag(Intent s,String flag){return s!=null&&s.getBooleanExtra(flag,false);}
-    boolean systemCameraSelected(){Intent u=usbState();return UsbPolicy.systemOwnsCamera(usbFlag(u,"connected"),usbFlag(u,"uvc"));}
-
-    // No Internet upstream when this app serves over a USB-tether interface.
-    String offlineBlock(){
-        try{
-            android.net.wifi.WifiManager wm=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
-            if(wm==null)return "Wi-Fi durumu belirsiz";
-            if(wm.getWifiState()!=android.net.wifi.WifiManager.WIFI_STATE_DISABLED)return "Wi-Fi açık";
-            boolean airplane=android.provider.Settings.Global.getInt(getContentResolver(),android.provider.Settings.Global.AIRPLANE_MODE_ON,0)==1;
-            if(!airplane&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY)){
-                if(Build.VERSION.SDK_INT<26)return "Mobil veri durumu belirsiz";
-                android.telephony.TelephonyManager tm=(android.telephony.TelephonyManager)getSystemService(TELEPHONY_SERVICE);
-                if(tm==null)return "Mobil veri durumu belirsiz";
-                if(tm.isDataEnabled())return "Mobil veri açık";
-            }
-            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
-            if(cm==null)return "Ağ durumu belirsiz";
-            for(Network n:cm.getAllNetworks()){
-                NetworkCapabilities nc=cm.getNetworkCapabilities(n);LinkProperties lp=cm.getLinkProperties(n);
-                if(nc==null||lp==null)return "Ağ durumu belirsiz";
-                if(nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return "VPN açık";
-                if(nc.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH))return "Bluetooth ağı açık";
-                if(nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))return "İnternet ağı açık";
-            }
-            return null;
-        }catch(Exception ignored){return "Ağ durumu doğrulanamadı";}
-    }
-    boolean offline(){return offlineBlock()==null;}
-    boolean usbAttached(Intent u){
-        return usbFlag(u,"connected")||(tetherMonitor.registered&&tetherMonitor.state.known&&!tetherMonitor.state.usbInterfaces.isEmpty()&&(u==null||!u.hasExtra("connected")||usbFlag(u,"connected")));
+    void openWifiSettings(){
+        try{startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));}
+        catch(Exception ignored){notifyUser("Telefonun Wi-Fi ayarlarını açın.");}
     }
     LocalNetwork findLocal(){
-        Intent u=usbState();
-        if(!offline())return null;
-        UsbTetherMonitor.State monitor=tetherMonitor.state;
-        boolean modern=tetherMonitor.registered;
-        ArrayList<LocalNetwork> candidates=new ArrayList<>();
         try{
-            // A public Android 16+ callback may prove OEM-specific USB names.
-            // Never infer tethering from an IP address or arbitrary active interface.
-            Enumeration<NetworkInterface> all=NetworkInterface.getNetworkInterfaces();
-            while(all!=null&&all.hasMoreElements()){
-                NetworkInterface ni=all.nextElement();
-                if(!UsbPolicy.eligibleInterface(ni.getName(),modern,monitor.known,monitor.usbInterfaces,
-                    u!=null&&u.hasExtra("connected"),usbFlag(u,"connected"),usbFlag(u,"configured"),
-                    usbFlag(u,"rndis"),usbFlag(u,"ncm"),usbFlag(u,"uvc"),true)||!ni.isUp()||ni.isLoopback())continue;
-                for(InterfaceAddress ia:ni.getInterfaceAddresses()){
-                    try{candidates.add(modern&&monitor.known?LocalNetwork.reportedUsb(ia.getAddress(),ia.getNetworkPrefixLength(),ni.getName()):LocalNetwork.usb(ia.getAddress(),ia.getNetworkPrefixLength(),ni.getName()));}catch(IllegalArgumentException ignored){}
+            android.net.wifi.WifiManager wm=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+            if(wm==null||!wm.isWifiEnabled())return null;
+            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+            if(cm==null)return null;
+            Network[] networks=cm.getAllNetworks();
+            ArrayList<LocalNetwork> candidates=new ArrayList<>();
+            for(Network n:networks){
+                NetworkCapabilities caps=cm.getNetworkCapabilities(n);
+                if(caps==null)continue;
+                if(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return null;
+                if(!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))continue;
+                LinkProperties lp=cm.getLinkProperties(n);
+                if(lp==null||!LocalNetwork.wifiInterface(lp.getInterfaceName()))continue;
+                NetworkInterface ni=NetworkInterface.getByName(lp.getInterfaceName());
+                if(ni==null||!ni.isUp()||ni.isLoopback())continue;
+                for(LinkAddress link:lp.getLinkAddresses()){
+                    if(!LocalNetwork.isPrivate(link.getAddress()))continue;
+                    // A directly attached subnet must actually be present in Android's Wi-Fi route table.
+                    boolean direct=false;
+                    for(RouteInfo route:lp.getRoutes()){
+                        if(route.getDestination().getPrefixLength()==link.getPrefixLength()&&route.matches(link.getAddress())&&!route.hasGateway()){direct=true;break;}
+                    }
+                    if(!direct)continue;
+                    try{candidates.add(LocalNetwork.wifi(link.getAddress(),link.getPrefixLength(),lp.getInterfaceName(),n.getNetworkHandle(),n::bindSocket));}catch(IllegalArgumentException ignored){}
                 }
             }
+            Network current=cm.getActiveNetwork();
+            NetworkCapabilities active=current==null?null:cm.getNetworkCapabilities(current);
+            if(active!=null&&active.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return null;
+            return candidates.size()==1?candidates.get(0):null;
         }catch(Exception ignored){return null;}
-        return candidates.size()==1?candidates.get(0):null;
     }
-    String usbSummary(Intent s){
-        if(usbFlag(s,"uvc"))return usbFlag(s,"configured")?"USB web kamerası hazır":"USB web kamerası hazırlanıyor…";
-        if(!usbAttached(s))return "USB veri kablosu bekleniyor";
-        String reason=offlineBlock();
-        if(reason!=null)return reason+" · yayın kapalı";
-        if(tetherMonitor.registered&&!tetherMonitor.state.known)return "USB paylaşımı doğrulanıyor";
-        if((tetherMonitor.registered&&!tetherMonitor.state.usbInterfaces.isEmpty())||usbFlag(s,"rndis")||usbFlag(s,"ncm"))return "USB ağ adresi bekleniyor";
-        return "USB bağlanma bekleniyor";
+    String wifiSummary(){
+        try{
+            android.net.wifi.WifiManager wm=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+            if(wm==null||!wm.isWifiEnabled())return "Wi-Fi kapalı";
+            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+            for(Network n:cm.getAllNetworks()){
+                NetworkCapabilities caps=cm.getNetworkCapabilities(n);
+                if(caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return "VPN açık · yerel yayın kapalı";
+            }
+            return "Aynı Wi-Fi ağında yerel IPv4 bağlantısı bekleniyor";
+        }catch(Exception ignored){return "Wi-Fi doğrulanamadı";}
     }
+    void acquireMulticast()throws java.io.IOException{
+        try{
+            releaseMulticast();
+            android.net.wifi.WifiManager wm=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+            if(wm==null)throw new java.io.IOException("Wi-Fi service unavailable");
+            multicastLock=wm.createMulticastLock("Cep-WebCam-WSDiscovery");
+            multicastLock.setReferenceCounted(false);multicastLock.acquire();
+            if(!multicastLock.isHeld())throw new java.io.IOException("Multicast unavailable");
+        }catch(Exception e){releaseMulticast();throw new java.io.IOException("Wi-Fi multicast unavailable",e);}
+    }
+    void releaseMulticast(){if(multicastLock!=null){try{if(multicastLock.isHeld())multicastLock.release();}catch(Exception ignored){}multicastLock=null;}}
     void showPairRequest(PairRequest request){
         ui.post(()->{
             if(!active||findLocal()==null||!request.pending()||isFinishing()){request.finish(false);return;}
@@ -415,7 +382,7 @@ public final class MainActivity extends Activity {
         if(!LocalCredentials.write(credentials,cameraPassword))notifyUser("Güvenli parola deposu kullanılamadı; parola yalnızca bu oturum için geçerli.");
     }
     void showCredentials(){
-        if(address!=null)address.setText("Windows kamerası: MYO-Cep-WebCam\nKullanıcı: "+cameraUsername+"\nParola: "+(showPassword?cameraPassword:"••••••••••••••••")+(boundNetwork==null?"":"\nYerel IP: "+boundNetwork.address.getHostAddress()));
+        if(address!=null)address.setText("Windows kamerası: Cep-WebCam\nKullanıcı: "+cameraUsername+"\nParola: "+(showPassword?cameraPassword:"••••••••••••••••")+(boundNetwork==null?"":"\nYerel IP: "+boundNetwork.address.getHostAddress()));
     }
     void editCredentials(){
         LinearLayout fields=col();fields.setPadding(dp(20),dp(12),dp(20),0);
@@ -438,7 +405,7 @@ public final class MainActivity extends Activity {
         }));dialog.show();
     }
     void beginWithPermission(){
-        if(!visible||active||startingPermission||systemCameraSelected())return;
+        if(!visible||active||startingPermission)return;
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
             startingPermission=true;requestPermissions(new String[]{Manifest.permission.CAMERA},19);return;
         }
@@ -454,6 +421,7 @@ public final class MainActivity extends Activity {
         if(net.equals(failedNetwork)&&now<nextServerRetry)return false;
         credentials.edit().remove("trusted_peer").remove("trusted_scope").apply();
         try{
+            acquireMulticast();
             server=new NativeCameraServer(net,cameraId,cameraUsername,cameraPassword,new NativeCameraServer.Trust(){
                 public String known(){return null;}
                 public void save(String peer){}
@@ -467,12 +435,13 @@ public final class MainActivity extends Activity {
                 public void profiles(String state){credentials.edit().putString("onvif_profiles",state).apply();}
             },this::showPairRequest,false,()->net.equals(findLocal()));
             boundNetwork=net;failedNetwork=null;nextServerRetry=0;
-            // Automatic grant is limited to a single authenticated peer on each physical session.
-            server.armAutomaticPairing();if(!detailsTouched)detailsExpanded=false;showCredentials();return true;
-        }catch(Exception e){server=null;boundNetwork=null;failedNetwork=net;nextServerRetry=now+RETRY_DELAY;return false;}
+            // A short initial window permits just one correctly authenticated local peer.
+            // After expiry, an explicit phone decision is required.
+            server.armPairing();if(!detailsTouched)detailsExpanded=false;showCredentials();return true;
+        }catch(Exception e){releaseMulticast();server=null;boundNetwork=null;failedNetwork=net;nextServerRetry=now+RETRY_DELAY;return false;}
     }
     void begin(){
-        if(active||!visible||isFinishing()||systemCameraSelected())return;
+        if(active||!visible||isFinishing())return;
         tryStartServer(findLocal());
         active=true;reconfigure();showCredentials();controls();
     }
@@ -492,7 +461,7 @@ public final class MainActivity extends Activity {
         clearPreview("Kamera hazırlanıyor…");info.setText("Kamera ayarları uygulanıyor…");updateEffectUI();retireEngine();
     }
     void startCapture(){
-        if(!active||retiring||engine!=null||systemCameraSelected())return;
+        if(!active||retiring||engine!=null)return;
         final long token=generation;final NativeCameraServer local=server;
         engine=new CaptureEngine(this,front,windowsCompatible?480:selectedHeight,mirror.isChecked(),degrees(),portrait,effectMode,backgroundFile(),local!=null&&!windowsCompatible&&preferAvc,windowsCompatible,new CaptureEngine.Listener(){
             public void codec(boolean avc){if(generation==token&&local!=null)local.setCodec(token,avc);}
@@ -519,7 +488,7 @@ public final class MainActivity extends Activity {
         engine.extraRotation=extraRotation;engine.start();
     }
     void controls(){
-        String label=nativeOwned?"Sistem kamera ayarları":active?"Kamerayı kapat":"Kamerayı aç";
+        String label=active?"Kamerayı kapat":"Kamerayı aç";
         if(!label.contentEquals(start.getText())||start.getTag()==null){
             start.setText(label);start.setTag(label);
             start.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x20ffffff),bg(active?RED:BLUE,0,12),null));
@@ -531,6 +500,7 @@ public final class MainActivity extends Activity {
         ++generation;active=false;
         NativeCameraServer s=server;server=null;boundNetwork=null;
         if(s!=null)s.close();
+        releaseMulticast();
         showPassword=false;
         if(pendingPair!=null)pendingPair.finish(false);
         if(pairingDialog!=null)pairingDialog.dismiss();
@@ -540,32 +510,17 @@ public final class MainActivity extends Activity {
     void stop(String reason){shutdown(reason);controls();refresh();}
     void refresh(){
         if(connection==null||status==null||!visible)return;
-        Intent u=usbState();boolean system=UsbPolicy.systemOwnsCamera(usbFlag(u,"connected"),usbFlag(u,"uvc"));
-        boolean ready=UsbPolicy.nativeCamera(usbFlag(u,"connected"),usbFlag(u,"configured"),usbFlag(u,"uvc"));
-        if(system){
-            if(active||server!=null)shutdown("Kamera Android sistemine devredildi.");
-            nativeOwned=true;
-            if(fullScreen)setFullScreen(false);
-            usbStatus.setText(usbSummary(u));usbStatus.setTextColor(ready?GREEN:MUTED);
-            status.setText(ready?"● USB KAMERA HAZIR":"● HAZIRLANIYOR");status.setTextColor(ready?GREEN:MUTED);
-            clearPreview("Android USB kamera önizlemesi");info.setText("Görüntü için sistem USB kamera bildirimine dokunun.");
-            controls();return;
-        }
-        if(nativeOwned){nativeOwned=false;autoArmed=!userPaused;failedNetwork=null;controls();}
-        boolean attached=usbAttached(u);
-        if(attached&&!previousUsbAttached&&visible){userPaused=false;autoArmed=true;failedNetwork=null;nextServerRetry=0;}
-        previousUsbAttached=attached;
         LocalNetwork net=findLocal();
         if(!Objects.equals(net,failedNetwork)){failedNetwork=null;nextServerRetry=0;}
         if(server!=null&&(server.closed||!server.cableAllowed()||!Objects.equals(net,boundNetwork))){
-            shutdown("USB yayını kapatıldı.");
+            shutdown("Wi-Fi yayını kapatıldı.");
         }
         if(!active&&visible&&autoArmed&&!startingPermission){beginWithPermission();}
         else if(active&&server==null&&net!=null&&autoArmed&&tryStartServer(net)){reconfigure();}
         String approved=server==null?null:server.approvedAddress();
-        usbStatus.setText(server!=null?(approved==null?"USB ağ kamerası hazır · "+boundNetwork.address.getHostAddress()+"\n"+server.discoveryStatus():(server.count()>0?"Canlı görüntü aktarılıyor":"Bilgisayar eşleşti")):(net!=null&&net.equals(failedNetwork)?"USB keşfi yeniden başlatılıyor":usbSummary(u)));
-        usbStatus.setTextColor(server!=null?GREEN:MUTED);
-        connection.setText(server!=null?"USB yerel adresi: "+boundNetwork.address.getHostAddress()+(approved==null?"\n"+server.discoveryStatus():"\nOnaylanan bilgisayar: "+approved)+"\nUSB bağlantı testi: "+server.checkUrl():"USB yayını kapalı · görüntü sadece telefonda");
+        wifiStatus.setText(server!=null?(approved==null?"Wi-Fi kamerası hazır · "+boundNetwork.address.getHostAddress()+"\n"+server.discoveryStatus():(server.count()>0?"Canlı görüntü aktarılıyor":"Bilgisayar eşleşti")):(net!=null&&net.equals(failedNetwork)?"Wi-Fi keşfi yeniden başlatılıyor":wifiSummary()));
+        wifiStatus.setTextColor(server!=null?GREEN:MUTED);
+        connection.setText(server!=null?"Wi-Fi yerel adresi: "+boundNetwork.address.getHostAddress()+(approved==null?"\n"+server.discoveryStatus():"\nOnaylanan bilgisayar: "+approved)+"\nYerel bağlantı testi: "+server.checkUrl():"Wi-Fi yayını kapalı · görüntü sadece telefonda");
         connection.setTextColor(server!=null?GREEN:MUTED);
         int seconds=server==null?0:server.pairingSeconds();
         pairingStatus.setText(server==null?"Eşleşme durumu: yayın kapalı":(seconds>0?"Eşleştirme izni açık: "+seconds+" sn\n":"")+server.detail);
@@ -576,7 +531,7 @@ public final class MainActivity extends Activity {
             long now=SystemClock.elapsedRealtime();
             if(!retiring&&now-startTime>12000&&(lastFrameTime==0||now-lastFrameTime>12000)){autoArmed=false;stop("Kamera görüntüsü alınamadı. Tekrar açın.");return;}
             boolean frameReady=lastFrameTime>0&&now-lastFrameTime<5000;
-            status.setText(frameReady?(server==null?"● ÖNİZLEME":approved==null?"● USB HAZIR":server.count()>0?"● CANLI":"● EŞLEŞTİ"):"● HAZIRLANIYOR");status.setTextColor(frameReady?GREEN:MUTED);
+            status.setText(frameReady?(server==null?"● ÖNİZLEME":approved==null?"● WI-FI HAZIR":server.count()>0?"● CANLI":"● EŞLEŞTİ"):"● HAZIRLANIYOR");status.setTextColor(frameReady?GREEN:MUTED);
             if(frameWidth>0&&now-previousTime>=990){
                 long count=frames;double fps=(count-previousFrames)*1000d/(now-previousTime);previousFrames=count;previousTime=now;
                 info.setText(frameWidth+" × "+frameHeight+" · "+String.format(Locale.US,"%.0f",fps)+" FPS · "+(server==null?"Yerel önizleme":server.count()+" video bağlantısı"));
@@ -587,14 +542,13 @@ public final class MainActivity extends Activity {
     void notifyUser(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
     @Override protected void onStart(){
         super.onStart();visible=true;autoArmed=!userPaused;
-        tetherMonitor.start(getApplicationContext(),tetherCallbacks,()->ui.post(()->{if(visible)refresh();}));
+        
         try{
-            IntentFilter f=new IntentFilter(UsbPolicy.ACTION);
-            f.addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED);f.addAction(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION);
-            if(Build.VERSION.SDK_INT>=33)registerReceiver(usbReceiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(usbReceiver,f);
+            IntentFilter f=new IntentFilter(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION);
+            f.addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+            if(Build.VERSION.SDK_INT>=33)registerReceiver(wifiReceiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(wifiReceiver,f);
             receiverRegistered=true;
         }catch(Exception ignored){}
-        try{getContentResolver().registerContentObserver(android.provider.Settings.Global.getUriFor("mobile_data"),true,dataObserver);observerRegistered=true;}catch(Exception ignored){}
         try{
             ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
             NetworkRequest.Builder request=new NetworkRequest.Builder();
@@ -604,13 +558,12 @@ public final class MainActivity extends Activity {
         ui.post(this::refresh);
     }
     @Override protected void onStop(){
-        visible=false;autoArmed=false;previousUsbAttached=false;tetherMonitor.close();
-        if(receiverRegistered){unregisterReceiver(usbReceiver);receiverRegistered=false;}
-        if(observerRegistered){getContentResolver().unregisterContentObserver(dataObserver);observerRegistered=false;}
+        visible=false;autoArmed=false;
+        if(receiverRegistered){unregisterReceiver(wifiReceiver);receiverRegistered=false;}
         if(callbackRegistered){try{((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(networkCallback);}catch(Exception ignored){}callbackRegistered=false;}
         super.onStop();
         if(active)shutdown("Uygulama arka plana geçti; kamera güvenlik için kapatıldı.");
     }
-    @Override protected void onDestroy(){visible=false;autoArmed=false;ui.removeCallbacks(tick);tetherMonitor.close();tetherCallbacks.shutdownNow();if(active)shutdown("Kamera kapatıldı.");super.onDestroy();}
+    @Override protected void onDestroy(){visible=false;autoArmed=false;ui.removeCallbacks(tick);releaseMulticast();if(active)shutdown("Kamera kapatıldı.");super.onDestroy();}
 }
 

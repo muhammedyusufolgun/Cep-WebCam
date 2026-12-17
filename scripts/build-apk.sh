@@ -65,7 +65,7 @@ java -jar "$BT/lib/apksigner.jar" verify --verbose --print-certs "$BUILD/Cep-Web
 "$BT/zipalign" -c 4 "$BUILD/Cep-WebCam.apk"
 # A network-camera server requires INTERNET for local sockets; only these runtime permissions are expected.
 permissions="$("$BT/aapt2" dump permissions "$BUILD/Cep-WebCam.apk")"
-if grep 'uses-permission:' <<<"$permissions" | grep -Ev "name='android.permission.(CAMERA|INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE)'$"; then
+if grep 'uses-permission:' <<<"$permissions" | grep -Ev "name='android.permission.(CAMERA|INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|CHANGE_WIFI_MULTICAST_STATE)'$"; then
   echo "Unexpected runtime permission" >&2; exit 1
 fi
 if [[ -n "${ECJ_JAR:-}" ]]; then

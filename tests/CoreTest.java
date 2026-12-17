@@ -24,6 +24,13 @@ public final class CoreTest {
    BackgroundMask.apply(maskImage,4,2,new float[]{1,0,1,0},2,2,replacement);
    check(maskImage[0]==0&&maskImage[2]==55&&maskImage[10]==55,"custom background");
    BackgroundMask.apply(maskImage,4,2,null,2,2,replacement);check(maskImage[0]==16&&maskImage[8]==(byte)128,"failed mask black");
+   java.util.concurrent.atomic.AtomicBoolean wifiBound=new java.util.concurrent.atomic.AtomicBoolean(false);
+   LocalNetwork wifi=LocalNetwork.wifi(ip("192.168.1.32"),24,"wlan0",101,socket->wifiBound.set(true));
+   check(wifi.allows(ip("192.168.1.22"))&&!wifi.allows(ip("192.168.2.22"))&&!wifi.allows(ip("8.8.8.8"))&&!wifi.allows(ip("192.168.1.255")),"only same private Wi-Fi subnet");
+   check(!wifi.equals(LocalNetwork.wifi(ip("192.168.1.32"),24,"wlan0",102,socket->{})),"new Android network handle revokes old session");
+   try(java.net.DatagramSocket socket=new java.net.DatagramSocket()){wifi.bindDatagram(socket);check(wifiBound.get(),"Wi-Fi socket routing explicitly bound");}
+   for(String name:new String[]{"rmnet0","tun0","usb0","rndis0","eth0","ap0"}){try{LocalNetwork.wifi(ip("192.168.1.32"),24,name,1,socket->{});throw new AssertionError("non Wi-Fi name "+name);}catch(IllegalArgumentException expected){}}
+   System.out.println("PASS: confirmed Wi-Fi network handle, same private subnet, explicit UDP route binding and non-Wi-Fi interface rejection.");
    LocalNetwork usb=LocalNetwork.usb(ip("192.168.42.1"),24,"rndis0");
    check(usb.allows(ip("192.168.42.2")),"same USB subnet");
    check(!usb.allows(ip("192.168.43.2")),"different subnet");

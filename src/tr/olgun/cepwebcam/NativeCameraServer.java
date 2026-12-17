@@ -60,7 +60,7 @@ final class NativeCameraServer implements Closeable {
     }}
     final long traceStart=System.nanoTime();
     String diagnostics(){synchronized(trace){
-        return "Yerel kamera v3.6  •  "+videoStatus()+"\n"+String.join("\n",trace);
+        return "Yerel kamera v3.7  •  "+videoStatus()+"\n"+String.join("\n",trace);
     }}
     volatile byte[] snapshot;
     volatile long snapshotTime;
@@ -78,9 +78,9 @@ final class NativeCameraServer implements Closeable {
         if(probeReplies.get()>0)return "Kamera aramasına yanıt gönderildi";
         if(probeRequests.get()>0)return "Keşif isteği alındı · eşleşen istek bekleniyor";
         if(discovery==null)return "UDP keşfi yeniden deneniyor";
-        return checkRequests.get()>0?"USB erişim testi başarılı · Windows araması bekleniyor":"Windows kamera araması bekleniyor";
+        return checkRequests.get()>0?"Yerel erişim testi başarılı · Windows araması bekleniyor":"Windows kamera araması bekleniyor";
     }
-    String checkUrl(){return "http://"+net.address.getHostAddress()+":"+http.getLocalPort()+"/usb-check";}
+    String checkUrl(){return "http://"+net.address.getHostAddress()+":"+http.getLocalPort()+"/local-check";}
     InetAddress group;
     final Set<Socket> sockets=Collections.synchronizedSet(new HashSet<>());
     final ThreadPoolExecutor pool=new ThreadPoolExecutor(0,24,20,TimeUnit.SECONDS,new SynchronousQueue<>());
@@ -163,7 +163,7 @@ final class NativeCameraServer implements Closeable {
     }
     NativeCameraServer(LocalNetwork net,String id,String username,String password,Trust trust,Prompt prompt,int hp,int rp,boolean discover,boolean alias,CableCheck check)throws IOException{
         this.cableCheck=check;
-        if(!cableAllowed())throw new IOException("USB cable policy refused");
+        if(!cableAllowed())throw new IOException("Local network policy refused");
         if(net.localTest&&!net.address.isLoopbackAddress())throw new IOException("Test mode must be loopback only");
         this.net=net;this.id=id;this.username=username;this.password=password;this.trust=trust;this.prompt=prompt;
         long persisted=trust.discoveryInstance();instance=persisted>0?persisted:nextDiscoveryInstance(0,System.currentTimeMillis()/1000);
@@ -182,7 +182,7 @@ final class NativeCameraServer implements Closeable {
         }catch(IOException|RuntimeException e){try{h.close();}catch(Exception ignored){}try{r.close();}catch(Exception ignored){}if(discovery!=null)discovery.close();if(discoveryReply!=null)discoveryReply.close();throw e;}
         thread("onvif-http",()->accept(http,false));thread("onvif-rtsp",()->accept(rtsp,true));
         // A multicast join failure must not shut down the TCP camera service.
-        // Retry on the same verified USB interface, never on the default network.
+        // Retry on the same verified local interface, never on the default network.
         if(discover)thread("onvif-discovery-setup",()->{
             while(!closed&&cableAllowed()){
                 if(discovery==null||discovery.isClosed()||discoveryReply==null||discoveryReply.isClosed()){
@@ -215,21 +215,21 @@ final class NativeCameraServer implements Closeable {
     }
     private void setupDiscovery() throws IOException{
         NetworkInterface nif=NetworkInterface.getByName(net.interfaceName);
-        if(nif==null||!nif.isUp())throw new IOException("Selected USB interface unavailable");
+        if(nif==null||!nif.isUp())throw new IOException("Selected local interface unavailable");
         group=InetAddress.getByAddress(new byte[]{(byte)239,(byte)255,(byte)255,(byte)250});
         MulticastSocket listen=new MulticastSocket(null),reply=null;
         try{
-            listen.setReuseAddress(true);listen.bind(new InetSocketAddress(DISCOVERY_PORT));
+            listen.setReuseAddress(true);net.bindDatagram(listen);listen.bind(new InetSocketAddress(DISCOVERY_PORT));
             listen.setNetworkInterface(nif);listen.setTimeToLive(1);
             listen.joinGroup(new InetSocketAddress(group,DISCOVERY_PORT),nif);
-            reply=new MulticastSocket(null);reply.setReuseAddress(true);
+            reply=new MulticastSocket(null);reply.setReuseAddress(true);net.bindDatagram(reply);
             try{reply.bind(new InetSocketAddress(net.address,DISCOVERY_PORT));}
             catch(SocketException unavailable){
-                reply.close();reply=new MulticastSocket(null);reply.bind(new InetSocketAddress(net.address,0));
+                reply.close();reply=new MulticastSocket(null);net.bindDatagram(reply);reply.bind(new InetSocketAddress(net.address,0));
             }
             reply.setNetworkInterface(nif);reply.setTimeToLive(1);
             synchronized(this){
-                if(closed||!cableAllowed())throw new IOException("USB link revoked");
+                if(closed||!cableAllowed())throw new IOException("Local network revoked");
                 if(discoveryReply!=null)discoveryReply.close();
                 discoveryReply=reply;discovery=listen;
             }
@@ -250,7 +250,7 @@ final class NativeCameraServer implements Closeable {
         String dpws=D09.equals(version)?OnvifSoap.DPWS_NEW:OnvifSoap.DPWS_OLD;
         boolean probe="ProbeMatches".equals(kind),resolve="ResolveMatches".equals(kind);
         String body="<a:EndpointReference><a:Address>urn:uuid:"+OnvifSoap.esc(id)+"</a:Address></a:EndpointReference>";
-        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device dp:Device</d:Types><d:Scopes>"+OnvifSoap.scopes(alias)+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>16</d:MetadataVersion>";
+        if(!"Bye".equals(kind))body+="<d:Types>dn:NetworkVideoTransmitter tds:Device dp:Device</d:Types><d:Scopes>"+OnvifSoap.scopes(alias)+"</d:Scopes><d:XAddrs>"+OnvifSoap.esc(device)+"</d:XAddrs><d:MetadataVersion>17</d:MetadataVersion>";
         if(probe)body="<d:ProbeMatch>"+body+"</d:ProbeMatch>";else if(resolve)body="<d:ResolveMatch>"+body+"</d:ResolveMatch>";
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><s:Envelope xmlns:s=\""+OnvifSoap.SOAP+"\" xmlns:a=\""+addr+"\" xmlns:d=\""+version+"\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\" xmlns:tds=\""+OnvifSoap.DEVICE+"\" xmlns:dp=\""+dpws+"\"><s:Header><a:Action s:mustUnderstand=\"1\">"+version+"/"+kind+"</a:Action><a:MessageID>urn:uuid:"+UUID.randomUUID()+"</a:MessageID>"+(relates==null?"":"<a:RelatesTo>"+OnvifSoap.esc(relates)+"</a:RelatesTo>")+"<a:To s:mustUnderstand=\"1\">"+(probe||resolve?to:(D09.equals(version)?"urn:docs-oasis-open-org:ws-dd:ns:discovery:2009:01":"urn:schemas-xmlsoap-org:ws:2005:04:discovery"))+"</a:To><d:AppSequence s:mustUnderstand=\"1\" InstanceId=\""+instance+"\" MessageNumber=\""+number+"\"/></s:Header><s:Body><d:"+kind+">"+body+"</d:"+kind+"></s:Body></s:Envelope>";
     }
@@ -387,7 +387,7 @@ final class NativeCameraServer implements Closeable {
     // without requiring another tap on the phone after Windows remembers the password.
     synchronized void armAutomaticPairing(){
         if(closed||approvedPeer!=null)return;
-        automaticPair=true;detail="Doğrulanmış USB bilgisayarı bekleniyor";
+        automaticPair=true;detail="Doğrulanmış yerel bilgisayar bekleniyor";
     }
     synchronized boolean automaticPairing(){return automaticPair&&!closed&&approvedPeer==null;}
     // The user opens a short window on the phone to replace a paired computer.
@@ -422,7 +422,7 @@ final class NativeCameraServer implements Closeable {
     }
     private OutputStream guarded(OutputStream raw){
         return new FilterOutputStream(raw){
-            private void ensure()throws IOException{if(closed||!cableAllowed())throw new IOException("USB link revoked");}
+            private void ensure()throws IOException{if(closed||!cableAllowed())throw new IOException("Local network revoked");}
             @Override public void write(int b)throws IOException{ensure();out.write(b);}
             @Override public void write(byte[] b,int offset,int length)throws IOException{ensure();out.write(b,offset,length);}
             @Override public void flush()throws IOException{ensure();out.flush();}
@@ -455,9 +455,9 @@ final class NativeCameraServer implements Closeable {
         String path=req.target.startsWith(localOrigin+"/")?req.target.substring(localOrigin.length()):req.target;
         // No credentials, camera frames, or pairing grant are exposed by this
         // local reachability check. Host/origin and cable/subnet guards precede it.
-        if("/usb-check".equals(path)&&"GET".equals(req.method)){
+        if("/local-check".equals(path)&&"GET".equals(req.method)){
             checkRequests.incrementAndGet();
-            byte[] message=("MYO-Cep-WebCam: USB local connection OK\n"
+            byte[] message=("Cep-WebCam: Local connection OK\n"
                 +"WS-Discovery responses: "+probeReplies.get()+"\n"
                 +"ONVIF requests: "+onvifRequests.get()+"\n"
                 +"RTSP connections: "+rtspRequests.get()+"\n").getBytes(StandardCharsets.UTF_8);
@@ -560,8 +560,8 @@ final class NativeCameraServer implements Closeable {
                 if(client<1024||client>65535||client2<1024||client2>65535||client==client2)throw new IOException("UDP ports");
                 for(int i=0;i<40;i++){
                     int port=20000+2*new SecureRandom().nextInt(20000);
-                    try{rtpSocket=new DatagramSocket(new InetSocketAddress(net.address,port));rtcpSocket=new DatagramSocket(new InetSocketAddress(net.address,port+1));break;}
-                    catch(SocketException e){if(rtpSocket!=null)rtpSocket.close();if(rtcpSocket!=null)rtcpSocket.close();rtpSocket=rtcpSocket=null;}
+                    try{rtpSocket=net.datagram(port);rtcpSocket=net.datagram(port+1);break;}
+                    catch(IOException e){if(rtpSocket!=null)rtpSocket.close();if(rtcpSocket!=null)rtcpSocket.close();rtpSocket=rtcpSocket=null;}
                 }
                 if(rtpSocket==null||rtcpSocket==null)throw new IOException("UDP pair unavailable");
                 rtpPort=client;rtcpPort=client2;
@@ -659,7 +659,7 @@ final class NativeCameraServer implements Closeable {
         return false;
     }
     static byte[] senderReport(long now,int ts,int ssrc,int packets,int octets){
-        byte[] cname="MYO-Cep-WebCam".getBytes(StandardCharsets.US_ASCII);int sdesSize=(4+4+2+cname.length+1+3)&~3;
+        byte[] cname="Cep-WebCam".getBytes(StandardCharsets.US_ASCII);int sdesSize=(4+4+2+cname.length+1+3)&~3;
         byte[] sr=new byte[28+sdesSize];sr[0]=(byte)0x80;sr[1]=(byte)200;RtpJpeg.put16(sr,2,6);RtpJpeg.put32(sr,4,ssrc);
         RtpJpeg.put32(sr,8,(int)(now/1000+2208988800L));RtpJpeg.put32(sr,12,(int)((now%1000)*4294967296L/1000));
         RtpJpeg.put32(sr,16,ts);RtpJpeg.put32(sr,20,packets);RtpJpeg.put32(sr,24,octets);
@@ -701,7 +701,7 @@ final class NativeCameraServer implements Closeable {
                         boolean avc=requestedAvc;RtpAvc.Config conf=avc?awaitAvcConfig():null;
                         if(avc&&(conf==null||!soap.avc)){streamDetail="H.264 ilk kare bekleniyor";note("RTSP DESCRIBE 503 H264");rtspReply(out,"503 Service Unavailable",cseq,"Retry-After: 1\r\n","");break;}
                         int pt=avc?96:26;
-                        String sdp="v=0\r\no=- "+instance+" 1 IN IP4 "+net.address.getHostAddress()+"\r\ns=MYO-Cep-WebCam\r\nc=IN IP4 "+net.address.getHostAddress()+"\r\nt=0 0\r\na=control:*\r\na=range:npt=0-\r\nm=video 0 RTP/AVP "+pt+"\r\na=rtpmap:"+pt+" "+(avc?"H264":"JPEG")+"/90000\r\n"+(avc?"a=fmtp:96 "+conf.fmtp()+"\r\n":"")+"a=framesize:"+pt+" "+soap.width+"-"+soap.height+"\r\na=framerate:"+soap.fps()+"\r\na=control:trackID=0\r\na=sendonly\r\n";
+                        String sdp="v=0\r\no=- "+instance+" 1 IN IP4 "+net.address.getHostAddress()+"\r\ns=Cep-WebCam\r\nc=IN IP4 "+net.address.getHostAddress()+"\r\nt=0 0\r\na=control:*\r\na=range:npt=0-\r\nm=video 0 RTP/AVP "+pt+"\r\na=rtpmap:"+pt+" "+(avc?"H264":"JPEG")+"/90000\r\n"+(avc?"a=fmtp:96 "+conf.fmtp()+"\r\n":"")+"a=framesize:"+pt+" "+soap.width+"-"+soap.height+"\r\na=framerate:"+soap.fps()+"\r\na=control:trackID=0\r\na=sendonly\r\n";
                         rtspReply(out,"200 OK",cseq,"Content-Type: application/sdp\r\nContent-Base: "+root+"/\r\n",sdp);streamDetail="RTSP DESCRIBE başarılı";note("RTSP DESCRIBE 200 "+(avc?"H264":"MJPEG"));break;
                     case "SETUP":
                         if(session!=null){session.close();session=null;}

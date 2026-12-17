@@ -1,3 +1,3 @@
 <resources>
- <string name="app_description">MYO-Cep-WebCam — USB kablolu bilgisayar kamerası. Android 16/17 USB paylaşımını resmi sistem durumuyla algılar. Windows yerleşik ONVIF ağ kamerası keşfi ve yerel USB bağlantı testi, ön/arka kamera, yatay/dikey görüntü, tam ekran önizleme, yerel kişi ayrımı ve arka plan efektleri. Wi-Fi/mobil ağ yayını veya dış sunucu yoktur.</string>
+ <string name="app_description">Cep-WebCam — Wi-Fi üzerinden yerel bilgisayar kamerası. Windows yerleşik ONVIF keşfi, ön/arka kamera, yatay/dikey görüntü, tam ekran önizleme, yerel kişi ayrımı ve arka plan efektleri. Görüntü yalnızca onaylanan aynı alt ağdaki bilgisayara iletilir. Bulut, harici sunucu ve telemetri yoktur.</string>
 </resources>

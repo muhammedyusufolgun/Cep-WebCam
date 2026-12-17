@@ -1,11 +1,12 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tr.olgun.cepwebcam" android:versionCode="16" android:versionName="3.6">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tr.olgun.cepwebcam" android:versionCode="17" android:versionName="3.7">
  <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.CAMERA"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+ <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
  <uses-feature android:name="android.hardware.camera.any" android:required="true"/>
- <application android:label="Cep WebCam" android:description="@string/app_description" android:extractNativeLibs="true" android:icon="@drawable/ic_camera" android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="false">
+ <application android:label="Cep-WebCam" android:description="@string/app_description" android:extractNativeLibs="true" android:icon="@drawable/ic_camera" android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="false">
   <activity android:name=".MainActivity" android:exported="true" android:enableOnBackInvokedCallback="false" android:configChanges="orientation|screenSize|keyboardHidden" android:screenOrientation="fullSensor">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
