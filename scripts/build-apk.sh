@@ -69,9 +69,9 @@ if grep 'uses-permission:' <<<"$permissions" | grep -Ev "name='android.permissio
   echo "Unexpected runtime permission" >&2; exit 1
 fi
 if [[ -n "${ECJ_JAR:-}" ]]; then
-  java -jar "$ECJ_JAR" -21 -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,CredentialRules,UsbPolicy,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,RtpAvc,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java tests/AvcStreamTest.java
+  java -jar "$ECJ_JAR" -21 -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{LiveVideo,Nv21,BackgroundMask,CredentialRules,UsbPolicy,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,RtpAvc,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java tests/AvcStreamTest.java
 else
-  javac -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{Nv21,BackgroundMask,CredentialRules,UsbPolicy,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,RtpAvc,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java tests/AvcStreamTest.java
+  javac -encoding UTF-8 -d "$BUILD/test" src/tr/olgun/cepwebcam/{LiveVideo,Nv21,BackgroundMask,CredentialRules,UsbPolicy,LocalNetwork,PairRequest,DigestAuth,WsUsernameToken,RtpJpeg,RtpAvc,OnvifSoap,NativeCameraServer}.java tests/CoreTest.java tests/NativeCameraTest.java tests/AvcStreamTest.java
 fi
 java -cp "$BUILD/test" tr.olgun.cepwebcam.CoreTest
 java -Djava.awt.headless=true -cp "$BUILD/test" tr.olgun.cepwebcam.NativeCameraTest

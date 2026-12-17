@@ -59,6 +59,53 @@ public final class MainActivity extends Activity {
     volatile long frames;
     long previousFrames,previousTime,startTime;
     Bitmap visibleBitmap;
+    // One compressed frame and one decoded bitmap at most; slow rendering never delays publishing.
+    static final class PreviewJob {
+        final byte[] jpeg;final long token;
+        PreviewJob(byte[] jpeg,long token){this.jpeg=jpeg;this.token=token;}
+    }
+    static final class PreviewBitmap {
+        final Bitmap bitmap;final long token;
+        PreviewBitmap(Bitmap bitmap,long token){this.bitmap=bitmap;this.token=token;}
+    }
+    final LiveVideo.Latest<PreviewJob> previewJobs=new LiveVideo.Latest<>();
+    final java.util.concurrent.atomic.AtomicReference<PreviewBitmap> decodedPreview=new java.util.concurrent.atomic.AtomicReference<>();
+    final java.util.concurrent.atomic.AtomicBoolean previewPosted=new java.util.concurrent.atomic.AtomicBoolean();
+    volatile boolean previewClosed;
+    Thread previewWorker;
+    void decodePreviews(){
+        try{
+            PreviewJob job;
+            while(!previewClosed&&(job=previewJobs.take())!=null){
+                if(job.token!=generation)continue;
+                BitmapFactory.Options options=new BitmapFactory.Options();
+                // Keep native HD in full screen; avoid oversized allocations in the small card.
+                options.inSampleSize=fullScreen?1:2;
+                Bitmap bitmap=BitmapFactory.decodeByteArray(job.jpeg,0,job.jpeg.length,options);
+                if(bitmap==null)continue;
+                if(previewClosed||job.token!=generation){bitmap.recycle();continue;}
+                PreviewBitmap replaced=decodedPreview.getAndSet(new PreviewBitmap(bitmap,job.token));
+                if(replaced!=null)replaced.bitmap.recycle();
+                schedulePreview();
+            }
+        }catch(InterruptedException e){Thread.currentThread().interrupt();}
+    }
+    void schedulePreview(){
+        if(!previewPosted.compareAndSet(false,true))return;
+        ui.post(()->{
+            try{
+                PreviewBitmap next=decodedPreview.getAndSet(null);
+                if(next==null)return;
+                Bitmap bm=next.bitmap;
+                if(previewClosed||generation!=next.token||!active){bm.recycle();return;}
+                previewHint.setVisibility(View.GONE);preview.setImageBitmap(bm);visibleBitmap=bm;
+                if(fullPreview!=null){fullPreview.setImageBitmap(bm);if(fullHint!=null)fullHint.setVisibility(View.GONE);}
+            }finally{
+                previewPosted.set(false);
+                if(decodedPreview.get()!=null)schedulePreview();
+            }
+        });
+    }
     final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,500);}};
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -81,7 +128,7 @@ public final class MainActivity extends Activity {
         if(cameraId==null){cameraId=UUID.randomUUID().toString();credentials.edit().putString("id",cameraId).apply();}
         if(cameraPassword==null)renewPassword();
         showPassword=false;credentials.edit().remove("usb_tether_mode").apply();
-        build();
+        build();previewWorker=new Thread(this::decodePreviews,"cepwebcam-preview");previewWorker.start();
         refresh();ui.postDelayed(tick,500);
     }
     int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -413,6 +460,7 @@ public final class MainActivity extends Activity {
         active=true;reconfigure();showCredentials();controls();
     }
     void clearPreview(String message){
+        previewJobs.poll();PreviewBitmap old=decodedPreview.getAndSet(null);if(old!=null)old.bitmap.recycle();
         preview.setImageDrawable(null);visibleBitmap=null;previewHint.setText(message);previewHint.setVisibility(View.VISIBLE);if(fullPreview!=null)fullPreview.setImageDrawable(null);if(fullHint!=null){fullHint.setText(message+" · Dokunarak geri dön");fullHint.setVisibility(View.VISIBLE);}
     }
     void retireEngine(){
@@ -437,18 +485,14 @@ public final class MainActivity extends Activity {
             public boolean keyFrameRequested(){return generation==token&&local!=null&&local.takeKeyRequest();}
             public void ready(int w,int h){ui.post(()->{if(generation==token&&active)info.setText("Kamera açıldı · görüntü hazırlanıyor");});}
             public void effectWarning(){ui.post(()->{if(generation==token&&active){effectStatus.setText("Kişi ayrımı çalışmadı; güvenlik için görüntü siyah.");effectStatus.setTextColor(RED);}});}
-            public void frame(byte[] jpg,int w,int h){
+            public long recentSendNanos(){return generation==token&&local!=null?local.recentSendNanos():0;}
+            public void frame(byte[] jpg,int w,int h,long capturedAt){
                 if(generation!=token)return;
-                if(local!=null)local.publish(jpg,w,h,token);long now=SystemClock.elapsedRealtime();
+                if(local!=null)local.publish(jpg,w,h,token,capturedAt);
+                long now=SystemClock.elapsedRealtime();
                 if(generation!=token)return;lastFrameTime=now;frameWidth=w;frameHeight=h;frames++;
-                if(now-lastPreview<(fullScreen?80:100))return;
-                lastPreview=now;
-                BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=!fullScreen&&Math.max(w,h)>1280?2:1;
-                Bitmap bm=BitmapFactory.decodeByteArray(jpg,0,jpg.length,options);if(bm==null)return;
-                ui.post(()->{
-                    if(generation!=token||!active){bm.recycle();return;}
-                    previewHint.setVisibility(View.GONE);preview.setImageBitmap(bm);visibleBitmap=bm;if(fullPreview!=null){fullPreview.setImageBitmap(bm);if(fullHint!=null)fullHint.setVisibility(View.GONE);}
-                });
+                if(now-lastPreview<30)return;
+                lastPreview=now;previewJobs.offer(new PreviewJob(jpg,token));
             }
             public void error(String msg){ui.post(()->{if(generation==token&&active){autoArmed=false;stop(msg);notifyUser(msg);}});}
         });
@@ -531,6 +575,6 @@ public final class MainActivity extends Activity {
         super.onStop();
         if(active)shutdown("Uygulama arka plana geçti; kamera güvenlik için kapatıldı.");
     }
-    @Override protected void onDestroy(){visible=false;autoArmed=false;ui.removeCallbacks(tick);releaseMulticast();if(active)shutdown("Kamera kapatıldı.");super.onDestroy();}
+    @Override protected void onDestroy(){visible=false;autoArmed=false;ui.removeCallbacks(tick);releaseMulticast();if(active)shutdown("Kamera kapatıldı.");previewClosed=true;previewJobs.close();PreviewBitmap old=decodedPreview.getAndSet(null);if(old!=null)old.bitmap.recycle();super.onDestroy();}
 }
 

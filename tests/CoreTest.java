@@ -8,7 +8,40 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class CoreTest {
  static void check(boolean state,String msg){if(!state)throw new AssertionError(msg);}
  static InetAddress ip(String value)throws Exception{return InetAddress.getByName(value);}
+ static byte[] referenceRotation(byte[] in,int w,int h,int rotation,boolean mirror){
+   byte[] out=new byte[in.length];
+   for(int channels:new int[]{1,2}){
+     int W=channels==1?w:w/2,H=channels==1?h:h/2,base=channels==1?0:w*h;
+     int ow=(rotation==90||rotation==270)?H:W;
+     for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+       int dx,dy;
+       switch(rotation){case 90:dx=H-1-y;dy=x;break;case 180:dx=W-1-x;dy=H-1-y;break;case 270:dx=y;dy=W-1-x;break;default:dx=x;dy=y;}
+       if(mirror)dx=ow-1-dx;
+       for(int c=0;c<channels;c++)out[base+(dy*ow+dx)*channels+c]=in[base+(y*W+x)*channels+c];
+     }
+   }
+   return out;
+ }
+ static void liveVideoPolicy()throws Exception{
+   byte[] raw=new byte[1280*720*3/2];new java.util.Random(17).nextBytes(raw);
+   for(int rot:new int[]{0,90,180,270})for(boolean mirror:new boolean[]{false,true})
+     check(Arrays.equals(Nv21.transform(raw,1280,720,rot,mirror,null),referenceRotation(raw,1280,720,rot,mirror)),"HD NV21 rotation "+rot+"/"+mirror);
+   LiveVideo.Latest<Integer> q=new LiveVideo.Latest<>();
+   check(q.offer(1)==null&&q.offer(2)==1&&q.offer(3)==2&&q.take()==3&&q.poll()==null,"latest-only bounded mailbox");
+   check(q.offer(7)==null&&q.close()==7&&q.take()==null&&q.offer(9)==9,"shutdown discards old frames");
+   LiveVideo.FrameClock clock=new LiveVideo.FrameClock();int accepted=0;
+   long t=10_000_000_000L;
+   for(int i=0;i<30;i++)if(clock.accept(t+i*33_333_333L,30))accepted++;
+   check(accepted==30,"no accidental 15 FPS cap on 30 FPS sensor");
+   LiveVideo.AdaptiveJpeg policy=new LiveVideo.AdaptiveJpeg();
+   for(int i=0;i<30;i++)policy.observe(200000,80_000_000L);
+   check(policy.quality()==LiveVideo.MIN_QUALITY&&policy.fps()==LiveVideo.MIN_FPS,"congestion reduces JPEG size and rate, not resolution");
+   for(int i=0;i<120;i++)policy.observe(12000,1000000L);
+   check(policy.fps()==LiveVideo.MAX_FPS&&policy.quality()>LiveVideo.MIN_QUALITY,"automatic FPS and quality recovery");
+   System.out.println("PASS: newest-frame mailbox, responsive 30 FPS clock, adaptive JPEG budget and bit-exact HD rotation/mirror.");
+ }
  public static void main(String[] args)throws Exception{
+   liveVideoPolicy();
    byte[] src={0,1,2,3,4,5,6,7, 10,11,12,13};
    check(Arrays.equals(Nv21.transform(src,4,2,90,false,null),new byte[]{4,0,5,1,6,2,7,3,10,11,12,13}),"90");
    check(Arrays.equals(Nv21.transform(src,4,2,180,false,null),new byte[]{7,6,5,4,3,2,1,0,12,13,10,11}),"180");

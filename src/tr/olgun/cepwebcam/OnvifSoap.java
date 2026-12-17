@@ -48,7 +48,7 @@ final class OnvifSoap {
     final int prefix;
     volatile int width=1280,height=720;
     volatile boolean avc;
-    int fps(){return 15;}
+    int fps(){return LiveVideo.MAX_FPS;}
     int bitrate(){return Math.max(800,Math.min(6500,width*height*3/1000));}
     static final class Profile {
         final String name;boolean source;String encoder;
@@ -135,9 +135,9 @@ final class OnvifSoap {
     private int useCount(String encoder){int count=0;for(Map.Entry<String,Profile> e:profiles.entrySet())if(available(e.getKey())&&encoder.equals(e.getValue().encoder))count++;return count;}
     private String encoderOptions(boolean jpeg,boolean h264){
         String common="<tt:ResolutionsAvailable>"+resolution()+"</tt:ResolutionsAvailable>";
-        String rate="<tt:FrameRateRange><tt:Min>"+fps()+"</tt:Min><tt:Max>"+fps()+"</tt:Max></tt:FrameRateRange><tt:EncodingIntervalRange><tt:Min>1</tt:Min><tt:Max>1</tt:Max></tt:EncodingIntervalRange>";
+        String rate="<tt:FrameRateRange><tt:Min>"+LiveVideo.MIN_FPS+"</tt:Min><tt:Max>"+fps()+"</tt:Max></tt:FrameRateRange><tt:EncodingIntervalRange><tt:Min>1</tt:Min><tt:Max>1</tt:Max></tt:EncodingIntervalRange>";
         String j=common+rate,h=common+"<tt:GovLengthRange><tt:Min>"+fps()+"</tt:Min><tt:Max>"+fps()+"</tt:Max></tt:GovLengthRange>"+rate+"<tt:H264ProfilesSupported>Baseline</tt:H264ProfilesSupported>";
-        return "<trt:Options><tt:QualityRange><tt:Min>78</tt:Min><tt:Max>78</tt:Max></tt:QualityRange>"+
+        return "<trt:Options><tt:QualityRange><tt:Min>"+LiveVideo.MIN_QUALITY+"</tt:Min><tt:Max>"+LiveVideo.MAX_QUALITY+"</tt:Max></tt:QualityRange>"+
             (jpeg?"<tt:JPEG>"+j+"</tt:JPEG>":"")+(h264?"<tt:H264>"+h+"</tt:H264>":"")+
             "<tt:Extension>"+(jpeg?"<tt:JPEG>"+j+"<tt:BitrateRange><tt:Min>12000</tt:Min><tt:Max>12000</tt:Max></tt:BitrateRange></tt:JPEG>":"")+
             (h264?"<tt:H264>"+h+"<tt:BitrateRange><tt:Min>"+bitrate()+"</tt:Min><tt:Max>"+bitrate()+"</tt:Max></tt:BitrateRange></tt:H264>":"")+"</tt:Extension></trt:Options>";

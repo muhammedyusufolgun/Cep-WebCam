@@ -73,7 +73,7 @@ public final class AvcStreamTest {
             jpegCamera.setCaptureEpoch(2,1280,720);jpegCamera.setCodec(2,false);
             BufferedImage im=new BufferedImage(1280,720,BufferedImage.TYPE_INT_RGB);for(int y=0;y<720;y++)for(int x=0;x<1280;x++)im.setRGB(x,y,(x*257+y*659)&0xffffff);
             ByteArrayOutputStream b=new ByteArrayOutputStream();require(ImageIO.write(im,"jpeg",b),"JPEG encoding");byte[] jpg=b.toByteArray();
-            ScheduledFuture<?> landscapeFeed=jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(jpg,1280,720,2),0,67,TimeUnit.MILLISECONDS);
+            ScheduledFuture<?> landscapeFeed=jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(jpg,1280,720,2),0,33,TimeUnit.MILLISECONDS);
             String landscapeProfile=NativeCameraTest.call(jpegCamera,"/onvif/media_service","GetProfiles","");
             require(landscapeProfile.contains("<tt:Width>1280</tt:Width><tt:Height>720</tt:Height>"),"advertised HD landscape profile");
             String landscapeOptions=NativeCameraTest.call(jpegCamera,"/onvif/media_service","GetVideoEncoderConfigurationOptions","");
@@ -83,6 +83,10 @@ public final class AvcStreamTest {
             long decoded=Files.lines(fallback).filter(l->!l.startsWith("#")&&!l.trim().isEmpty()).count();require(decoded==12,"twelve MJPEG HD frames");
             System.out.println("PASS: authenticated Windows HD MJPEG RTSP/RTP UDP: "+decoded+" decoded 1280x720 frames.");
             require(Files.readString(fallback).contains("#dimensions 0: 1280x720"),"decoded landscape dimensions");
+            Path tcp=dir.resolve("jpeg-tcp-decoded.txt");
+            run(Arrays.asList("ffmpeg","-hide_banner","-loglevel","error","-y","-rtsp_transport","tcp","-i","rtsp://"+user+":"+pass+"@127.0.0.1:"+jpegCamera.rtsp.getLocalPort()+"/live","-an","-frames:v","12","-f","framecrc",tcp.toString()),dir.resolve("jpeg-tcp-decoder.log"));
+            require(Files.lines(tcp).filter(l->!l.startsWith("#")&&!l.trim().isEmpty()).count()==12&&Files.readString(tcp).contains("#dimensions 0: 1280x720"),"HD RTP/TCP marker flush decodes twelve frames");
+            System.out.println("PASS: HD MJPEG RTSP interleaved TCP, 12 decoded frames with frame-end flush.");
             landscapeFeed.cancel(false);
             // Orientation changes must update the advertised profile, clear the old frame
             // epoch and transmit a real 720x1280 stream, not just rotate the phone UI.
@@ -95,7 +99,7 @@ public final class AvcStreamTest {
             require(jpegCamera.soap.width==720&&jpegCamera.soap.height==1280,"old epoch cannot replace portrait dimensions");
             String portraitProfile=NativeCameraTest.call(jpegCamera,"/onvif/media_service","GetProfiles","");
             require(portraitProfile.contains("<tt:Width>720</tt:Width><tt:Height>1280</tt:Height>"),"advertised portrait profile");
-            jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(pj,720,1280,3),0,67,TimeUnit.MILLISECONDS);
+            jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(pj,720,1280,3),0,33,TimeUnit.MILLISECONDS);
             Path portraitOut=dir.resolve("portrait-decoded.txt");
             run(Arrays.asList("ffmpeg","-hide_banner","-loglevel","error","-y","-rtsp_transport","udp","-i","rtsp://"+user+":"+pass+"@127.0.0.1:"+jpegCamera.rtsp.getLocalPort()+"/jpeg","-an","-frames:v","12","-f","framecrc",portraitOut.toString()),dir.resolve("portrait-decoder.log"));
             long portraitFrames=Files.lines(portraitOut).filter(l->!l.startsWith("#")&&!l.trim().isEmpty()).count();
