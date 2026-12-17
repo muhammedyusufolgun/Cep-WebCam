@@ -35,7 +35,6 @@ public final class MainActivity extends Activity {
     private final BroadcastReceiver wifiReceiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(visible)refresh();}};
     TextView status, connection, address, info, previewHint, footer, effectStatus, pairingStatus, videoStatus;
     Button start,frontButton,backButton,rotateButton,armPair,revealPassword,editLogin,portraitButton,landscapeButton,normalEffect,personEffect,imageEffect,chooseImage;
-    Spinner quality,codecMode;
     AlertDialog pairingDialog;
     PairRequest pendingPair;
     Switch mirror;
@@ -47,8 +46,9 @@ public final class MainActivity extends Activity {
     boolean front=false,portrait=false,retiring=false,active=false,startingPermission=false,visible=false,autoArmed=true,userPaused=false,showPassword;
     SharedPreferences credentials;
     String cameraId,cameraPassword,cameraUsername;
-    int effectMode=0,selectedHeight=720;boolean preferAvc=true,windowsCompatible=true;
-    Switch windowsMode;
+    int effectMode=0;
+    // Keep the already validated Windows profile; the user need not choose technical settings.
+    private static final int STREAM_HEIGHT=480,STREAM_LONG_SIDE=640;
     
     int extraRotation;
     volatile long generation;
@@ -71,13 +71,12 @@ public final class MainActivity extends Activity {
         cameraPassword=LocalCredentials.read(credentials);
         cameraUsername=credentials.getString("camera_user","cep");if(!CredentialRules.validUser(cameraUsername))cameraUsername="cep";
         front=credentials.getBoolean("front_camera",false);portrait=credentials.getBoolean("portrait_output",false);
-        windowsCompatible=credentials.getBoolean("windows_compatible",false);
         // Media profile IDs/URIs changed; never reuse cached Windows v2.3 profiles.
         if(credentials.getInt("profile_revision",0)<39){
-            cameraId=UUID.randomUUID().toString();windowsCompatible=true;portrait=false;
-            credentials.edit().putBoolean("windows_compatible",true).putBoolean("portrait_output",false).putString("id",cameraId).putInt("profile_revision",39).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
+            cameraId=UUID.randomUUID().toString();portrait=false;
+            credentials.edit().putBoolean("portrait_output",false).putString("id",cameraId).putInt("profile_revision",39).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
         }
-        preferAvc=credentials.getBoolean("prefer_avc",true);selectedHeight=credentials.getInt("output_height",720);if(selectedHeight!=480&&selectedHeight!=720&&selectedHeight!=1080)selectedHeight=720;
+        credentials.edit().remove("windows_compatible").remove("prefer_avc").remove("output_height").apply();
         effectMode=credentials.getInt("effect_mode",0);if(effectMode<0||effectMode>BackgroundMask.GRAY)effectMode=0;
         if(cameraId==null){cameraId=UUID.randomUUID().toString();credentials.edit().putString("id",cameraId).apply();}
         if(cameraPassword==null)renewPassword();
@@ -146,39 +145,16 @@ public final class MainActivity extends Activity {
         add(connectCard,revealPassword);space(connectCard,6);
         editLogin=button("Kullanıcı adı / parola düzenle",false);editLogin.setOnClickListener(v->editCredentials());add(connectCard,editLogin);space(connectCard,6);
         armPair=button("Windows eşleştirmesine izin ver",true);armPair.setOnClickListener(v->requestPairing());add(connectCard,armPair);space(connectCard,6);
-        pairingStatus=text("Eşleşme durumu: bekleniyor",12,MUTED,false);add(connectCard,pairingStatus);space(connectCard,6);videoStatus=text("Video bağlantısı: bekleniyor",12,MUTED,false);add(connectCard,videoStatus);space(connectCard,6);
+        pairingStatus=text("Eşleşme durumu: bekleniyor",12,MUTED,false);add(connectCard,pairingStatus);space(connectCard,6);videoStatus=text("Görüntü bağlantısı: bekleniyor",12,MUTED,false);add(connectCard,videoStatus);space(connectCard,6);
         LinearLayout settings=card();add(settings,text("Kamera ayarları",16,INK,true));space(settings,9);
         LinearLayout cameras=row();backButton=button("Arka kamera",true);frontButton=button("Ön kamera",false);
         backButton.setOnClickListener(v->selectCamera(false));frontButton.setOnClickListener(v->selectCamera(true));weighted(cameras,backButton);gap(cameras,8);weighted(cameras,frontButton);add(settings,cameras);space(settings,9);
         LinearLayout direction=row();portraitButton=button("Dikey",portrait);landscapeButton=button("Yatay",!portrait);
         portraitButton.setOnClickListener(v->selectOrientation(true));landscapeButton.setOnClickListener(v->selectOrientation(false));weighted(direction,portraitButton);gap(direction,8);weighted(direction,landscapeButton);add(settings,direction);space(settings,7);
-        windowsMode=new Switch(this);windowsMode.setText("Windows uyumluluk modu · 480p / MJPEG");windowsMode.setTextColor(INK);windowsMode.setChecked(windowsCompatible);add(settings,windowsMode);
-        space(settings,6);
-        LinearLayout qualityRow=row();TextView qualityLabel=text("Çözünürlük",14,INK,true);qualityRow.addView(qualityLabel);
-        quality=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"480p · SD","720p · HD","1080p · Full HD"});quality.setAdapter(adapter);quality.setSelection(selectedHeight==480?0:selectedHeight==720?1:2);qualityRow.addView(quality,new LinearLayout.LayoutParams(0,dp(48),1));add(settings,qualityRow);
-        quality.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> p,View v,int position,long id){int h=new int[]{480,720,1080}[position];if(h!=selectedHeight){selectedHeight=h;credentials.edit().putInt("output_height",h).apply();reconfigure();}}
-            public void onNothingSelected(AdapterView<?> p){}
-        });
-        LinearLayout codecRow=row();codecRow.addView(text("Video biçimi",14,INK,true));codecMode=new Spinner(this);
-        codecMode.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"H.264 + MJPEG · önerilen","Yalnızca MJPEG"}));codecMode.setSelection(preferAvc?0:1);
-        codecRow.addView(codecMode,new LinearLayout.LayoutParams(0,dp(48),1));add(settings,codecRow);
-        codecMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> p,View v,int position,long id){boolean next=position==0;if(next!=preferAvc){preferAvc=next;credentials.edit().putBoolean("prefer_avc",next).apply();reconfigure();notifyUser("Video biçimi değişti. Windows kamerayı kaldırıp yeniden ekleyin.");}}
-            public void onNothingSelected(AdapterView<?> p){}
-        });
-        windowsMode.setOnCheckedChangeListener((b,enabled)->{
-            if(windowsCompatible==enabled)return;windowsCompatible=enabled;
-            boolean restart=active;if(restart)shutdown("Windows yayın modu değişti.");
-            cameraId=UUID.randomUUID().toString();
-            credentials.edit().putBoolean("windows_compatible",enabled).putString("id",cameraId).remove("trusted_peer").remove("trusted_scope").remove("onvif_profiles").commit();
-            applyCompatibilityControls();showPassword=true;showCredentials();
-            if(restart){autoArmed=true;beginWithPermission();}notifyUser("Windows eski kamerayı kaldırıp yeni profili ekleyin.");
-        });
         LinearLayout opts=row();mirror=new Switch(this);mirror.setText("Ayna");mirror.setChecked(front);mirror.setTextColor(INK);mirror.setOnCheckedChangeListener((b,c)->{CaptureEngine e=engine;if(e!=null)e.mirror=c;});weighted(opts,mirror);gap(opts,12);
         rotateButton=button("Döndür 90°",false);rotateButton.setOnClickListener(v->{extraRotation=(extraRotation+90)%360;if(engine!=null)engine.extraRotation=extraRotation;rotateButton.setText("Döndür "+extraRotation+"°");});weighted(opts,rotateButton);add(settings,opts);
         add(cameraPanel,settings);space(cameraPanel,12);
-        cameraSelection();applyCompatibilityControls();
+        cameraSelection();
         LinearLayout effects=card();add(effects,text("Görüntü efektleri",16,INK,true));space(effects,8);
         LinearLayout er=row();normalEffect=button("Normal",false);personEffect=button("Sadece kişi",false);weighted(er,normalEffect);gap(er,8);weighted(er,personEffect);add(effects,er);space(effects,6);
         LinearLayout er2=row();imageEffect=button("Resimli arka plan",false);grayEffect=button("Siyah beyaz",false);weighted(er2,imageEffect);gap(er2,8);weighted(er2,grayEffect);add(effects,er2);
@@ -188,7 +164,7 @@ public final class MainActivity extends Activity {
         detailsButton=button("Bağlantı ve hesap bilgileri",false);detailsButton.setOnClickListener(v->{detailsTouched=true;detailsExpanded=!detailsExpanded;updateConnectionUI();});add(cameraPanel,detailsButton);space(cameraPanel,7);
         add(cameraPanel,connectCard);connectCard.setVisibility(View.GONE);space(cameraPanel,12);
         space(root,13);footer=text("Muhammed Yusuf OLGUN",12,MUTED,false);footer.setGravity(Gravity.CENTER);add(root,footer);
-        controls();showCredentials();applyCompatibilityControls();
+        controls();showCredentials();
     }
     void bindPreviewTap(View view){
         GestureDetector detector=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
@@ -245,14 +221,6 @@ public final class MainActivity extends Activity {
         previewBox.getLayoutParams().height=dp(c.orientation==Configuration.ORIENTATION_LANDSCAPE?210:previewHeight());previewBox.requestLayout();
         if(engine!=null)engine.displayDegrees=degrees();
     }
-    void applyCompatibilityControls(){
-        if(quality==null||codecMode==null||portraitButton==null||landscapeButton==null)return;
-        boolean adjust=!windowsCompatible;
-        quality.setEnabled(adjust);codecMode.setEnabled(adjust);
-        quality.setAlpha(adjust?1f:.45f);codecMode.setAlpha(adjust?1f:.45f);
-        portraitButton.setEnabled(true);landscapeButton.setEnabled(true);
-        portraitButton.setAlpha(1f);landscapeButton.setAlpha(1f);
-    }
     void cameraSelection(){setButton(backButton,!front);setButton(frontButton,front);if(mirror!=null)mirror.setChecked(front);}
     void selectCamera(boolean value){if(front==value)return;front=value;credentials.edit().putBoolean("front_camera",front).apply();cameraSelection();reconfigure();}
     void selectOrientation(boolean value){if(portrait==value)return;portrait=value;credentials.edit().putBoolean("portrait_output",portrait).apply();setButton(portraitButton,portrait);setButton(landscapeButton,!portrait);if(previewBox!=null){previewBox.getLayoutParams().height=dp(getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE?210:previewHeight());previewBox.requestLayout();}reconfigure();}
@@ -292,10 +260,9 @@ public final class MainActivity extends Activity {
     }
     void updateConnectionUI(){
         boolean usable=true;
-        for(View v:new View[]{frontButton,backButton,rotateButton,mirror,windowsMode,normalEffect,personEffect,imageEffect,grayEffect,chooseImage}){
+        for(View v:new View[]{frontButton,backButton,rotateButton,mirror,normalEffect,personEffect,imageEffect,grayEffect,chooseImage}){
             v.setEnabled(usable);v.setAlpha(usable?1f:.45f);
         }
-        applyCompatibilityControls();
         detailsButton.setVisibility(server==null?View.GONE:View.VISIBLE);
         connectionDetails.setVisibility(server!=null&&detailsExpanded?View.VISIBLE:View.GONE);
         detailsButton.setText(detailsExpanded?"Bağlantı bilgilerini gizle":"Windows bağlantı bilgileri");
@@ -455,15 +422,15 @@ public final class MainActivity extends Activity {
     }
     void reconfigure(){
         if(!active)return;
-        long token=++generation;int h=windowsCompatible?480:selectedHeight;int longSide=windowsCompatible?640:Nv21.longSide(h);
-        boolean p=portrait;if(server!=null){server.setCaptureEpoch(token,p?h:longSide,p?longSide:h);server.setCodec(token,!windowsCompatible&&preferAvc);server.startAdvertisement();}
+        long token=++generation;int h=STREAM_HEIGHT;int longSide=STREAM_LONG_SIDE;
+        boolean p=portrait;if(server!=null){server.setCaptureEpoch(token,p?h:longSide,p?longSide:h);server.setCodec(token,false);server.startAdvertisement();}
         startTime=SystemClock.elapsedRealtime();lastPreview=0;lastFrameTime=0;frameWidth=0;frameHeight=0;frames=0;previousFrames=0;previousTime=startTime;
         clearPreview("Kamera hazırlanıyor…");info.setText("Kamera ayarları uygulanıyor…");updateEffectUI();retireEngine();
     }
     void startCapture(){
         if(!active||retiring||engine!=null)return;
         final long token=generation;final NativeCameraServer local=server;
-        engine=new CaptureEngine(this,front,windowsCompatible?480:selectedHeight,mirror.isChecked(),degrees(),portrait,effectMode,backgroundFile(),local!=null&&!windowsCompatible&&preferAvc,windowsCompatible,new CaptureEngine.Listener(){
+        engine=new CaptureEngine(this,front,STREAM_HEIGHT,mirror.isChecked(),degrees(),portrait,effectMode,backgroundFile(),false,true,new CaptureEngine.Listener(){
             public void codec(boolean avc){if(generation==token&&local!=null)local.setCodec(token,avc);}
             public void avcConfig(RtpAvc.Config config){if(generation==token&&local!=null)local.publishAvcConfig(config,token);}
             public void avcFrame(RtpAvc frame){if(generation==token&&local!=null)local.publishAvc(frame,token);}
@@ -525,7 +492,7 @@ public final class MainActivity extends Activity {
         int seconds=server==null?0:server.pairingSeconds();
         pairingStatus.setText(server==null?"Eşleşme durumu: yayın kapalı":(seconds>0?"Eşleştirme izni açık: "+seconds+" sn\n":"")+server.pairingStatus());
         pairingStatus.setTextColor(seconds>0||approved!=null?GREEN:MUTED);
-        videoStatus.setText(server==null?"Video bağlantısı: yayın kapalı":server.videoStatus());
+        videoStatus.setText(server==null?"Görüntü bağlantısı: yayın kapalı":server.count()>0?"Görüntü bağlantısı: aktif":approved!=null?"Görüntü bağlantısı: önizleme bekleniyor":"Görüntü bağlantısı: Windows bekleniyor");
         armPair.setText(server!=null&&server.automaticPairing()?"Otomatik eşleştirme hazır":seconds>0?"Eşleştirme açık · "+seconds+" sn":"Windows eşleştirmesine izin ver");
         if(active){
             long now=SystemClock.elapsedRealtime();
@@ -533,8 +500,8 @@ public final class MainActivity extends Activity {
             boolean frameReady=lastFrameTime>0&&now-lastFrameTime<5000;
             status.setText(frameReady?(server==null?"● ÖNİZLEME":approved==null?"● WI-FI HAZIR":server.count()>0?"● CANLI":"● EŞLEŞTİ"):"● HAZIRLANIYOR");status.setTextColor(frameReady?GREEN:MUTED);
             if(frameWidth>0&&now-previousTime>=990){
-                long count=frames;double fps=(count-previousFrames)*1000d/(now-previousTime);previousFrames=count;previousTime=now;
-                info.setText(frameWidth+" × "+frameHeight+" · "+String.format(Locale.US,"%.0f",fps)+" FPS · "+(server==null?"Yerel önizleme":server.count()+" video bağlantısı"));
+                previousFrames=frames;previousTime=now;
+                info.setText(server==null?"Yerel önizleme":server.count()>0?"Canlı görüntü aktarılıyor":"Kamera hazır");
             }
         }else{status.setText("● KAMERA KAPALI");status.setTextColor(MUTED);}
         controls();

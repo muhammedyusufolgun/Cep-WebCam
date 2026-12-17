@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tr.olgun.cepwebcam" android:versionCode="19" android:versionName="3.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tr.olgun.cepwebcam" android:versionCode="20" android:versionName="4.0">
  <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.CAMERA"/>
  <uses-permission android:name="android.permission.INTERNET"/>

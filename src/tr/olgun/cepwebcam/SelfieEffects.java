@@ -16,6 +16,8 @@ final class SelfieEffects implements AutoCloseable {
     private Interpreter model;
     private ByteBuffer input,output,modelBytes;
     private float[] mask;
+    private BackgroundMask.Refiner refiner;
+    private BackgroundMask.Axis uvX,uvY;
     private byte[] background;
     private boolean broken;
     SelfieEffects(Context context,int mode,File imageFile,int w,int h){
@@ -34,6 +36,8 @@ final class SelfieEffects implements AutoCloseable {
             model.getInputTensor(0).dataType()!=DataType.FLOAT32||model.getOutputTensor(0).dataType()!=DataType.FLOAT32)throw new IOException("Unexpected model tensor");
         input=ByteBuffer.allocateDirect(SIZE*SIZE*3*4).order(ByteOrder.nativeOrder());
         output=ByteBuffer.allocateDirect(SIZE*SIZE*4).order(ByteOrder.nativeOrder());mask=new float[SIZE*SIZE];
+        refiner=new BackgroundMask.Refiner(w,h,SIZE,SIZE);
+        uvX=new BackgroundMask.Axis(w/2,SIZE);uvY=new BackgroundMask.Axis(h/2,SIZE);
         if(mode==BackgroundMask.IMAGE){
             Bitmap source=BitmapFactory.decodeFile(imageFile.getAbsolutePath());
             if(source==null)throw new IOException("No background image");
@@ -65,19 +69,18 @@ final class SelfieEffects implements AutoCloseable {
             if(model==null)init();
             input.rewind();output.rewind();
             for(int y=0;y<SIZE;y++){
-                int yy=y*h/SIZE;
                 for(int x=0;x<SIZE;x++){
-                    int xx=x*w/SIZE,i=yy*w+xx,k=w*h+(yy/2)*w+(xx&~1);
-                    int l=Math.max(0,(frame[i]&255)-16),v=(frame[k]&255)-128,u=(frame[k+1]&255)-128;
+                    int l=Math.max(0,Math.round(BackgroundMask.sample(frame,0,w,1,refiner.downX,refiner.downY,x,y))-16);
+                    int v=Math.round(BackgroundMask.sample(frame,w*h,w,2,uvX,uvY,x,y))-128;
+                    int u=Math.round(BackgroundMask.sample(frame,w*h+1,w,2,uvX,uvY,x,y))-128;
                     input.putFloat(clip((298*l+409*v+128)>>8)/255f);
                     input.putFloat(clip((298*l-100*u-208*v+128)>>8)/255f);
                     input.putFloat(clip((298*l+516*u+128)>>8)/255f);
                 }
             }
             input.rewind();model.run(input,output);output.rewind();output.asFloatBuffer().get(mask);
-            for(float p:mask)if(Float.isNaN(p)||Float.isInfinite(p)||p<0f||p>1f)throw new IOException("Invalid person mask");
-            BackgroundMask.apply(frame,w,h,mask,SIZE,SIZE,background);return true;
+            if(!refiner.apply(frame,mask,background))throw new IOException("Invalid person mask");return true;
         }catch(Exception|LinkageError e){broken=true;close();BackgroundMask.black(frame,w,h);return false;}
     }
-    @Override public void close(){if(model!=null){try{model.close();}catch(Exception ignored){}model=null;}}
+    @Override public void close(){if(model!=null){try{model.close();}catch(Exception ignored){}model=null;}if(refiner!=null){refiner.clear();refiner=null;}}
 }

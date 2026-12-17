@@ -134,7 +134,7 @@ final class CaptureEngine {
                     try{cs.setRepeatingRequest(request.build(),null,handler);listener.ready(outputWidth,outputHeight);}
                     catch(Exception e){fail("Canlı çekim başlatılamadı.");}
                 }
-                public void onConfigureFailed(CameraCaptureSession cs){cs.close();fail("Bu kamera ayarı desteklenmiyor. Daha düşük çözünürlük deneyin.");}
+                public void onConfigureFailed(CameraCaptureSession cs){cs.close();fail("Kamera ayarı desteklenmiyor. Kamerayı yeniden açın.");}
             },handler);
         }catch(Exception e){fail("Kamera oturumu oluşturulamadı.");}
     }
@@ -169,7 +169,7 @@ final class CaptureEngine {
             if(new YuvImage(data,ImageFormat.NV21,outputWidth,outputHeight,null).compressToJpeg(new Rect(0,0,outputWidth,outputHeight),quality,jpeg)){
                 listener.frame(jpeg.toByteArray(),outputWidth,outputHeight);
             }
-        }catch(Exception e){if(!closed)fail("Kamera görüntüsü işlenemedi. Çözünürlüğü düşürüp tekrar deneyin.");}
+        }catch(Exception e){if(!closed)fail("Kamera görüntüsü işlenemedi. Kamerayı yeniden açın.");}
     }
     private static void copyY(Image.Plane p,Rect crop,byte[] dst,int w,int h){
         ByteBuffer b=p.getBuffer().duplicate();int base=b.position(),row=p.getRowStride(),pixel=p.getPixelStride();

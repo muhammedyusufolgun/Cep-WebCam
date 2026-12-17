@@ -1,4 +1,4 @@
-# Cep-WebCam 3.9 — yerel kablosuz bilgisayar kamerası
+# Cep-WebCam 4.0 — yerel kablosuz bilgisayar kamerası
 
 Cep-WebCam, Android telefonun ön veya arka kamerasını Windows'un yerleşik ONVIF ağ kamerası keşfiyle kullanmayı hedefler. Bu sürüm yalnızca aynı yerel Wi-Fi ağına odaklanır; USB kablolu yayın, Bluetooth veya mobil ağ üzerinden yayın yoktur. Windows'a ek program veya sürücü kurulmaz. Windows'un kendi kamera ekleme işlemi ilk eşleşmede gereklidir.
 
@@ -19,6 +19,10 @@ Modem istemci izolasyonu veya Windows ağ keşfi kısıtlamaları cihazların bi
 - Uygulama bulut, dış sunucu, analitik, telemetri veya dış URL kullanmaz. Telefonun Wi-Fi ağı internet erişimine sahip olsa bile uygulama dış IP adreslerine bağlantı başlatmaz. Windows'un yerleşik ONVIF desteği TLS kullanmadığından görüntü uygulama düzeyinde uçtan uca şifrelenmiş değildir; yalnızca güvenilir, WPA2/WPA3 korumalı ev ağı kullanın. Alıcı bilgisayarın görüntüyü başka yere iletmesini telefon uygulaması engelleyemez.
 - Wi-Fi değişirse, VPN açılırsa, uygulama durdurulur veya arka plana geçerse canlı yayın kapanır.
 
+## v4.0 Sade kamera ve kişi ayrımı
+
+Windows için v3.9'da çalışan 640×480 MJPEG (dikeyde 480×640) profili otomatik kullanılır. Çözünürlük, video biçimi ve uyumluluk modu seçimleri arayüzden kaldırılmıştır. Windows keşif, hesap doğrulaması ve medya protokolü değiştirilmemiştir; v3.9 cihaz kimliği sıradan güncellemede korunur. Kişi ve resimli arka plan efektleri merkez hizalı çift doğrusal örnekleme, görüntünün gerçek parlaklık sınırlarına duyarlı alfa maskesi, kontrollü zamansal dengeleme, yumuşak kenar geçişi ve renk kanallarını da kapsayan birleştirme kullanır. Geçersiz maske siyah kareye neden olur. Kişi ayrımı bir görsel efekttir; hassas bilgileri kesin olarak sansürlemek için kullanılmamalıdır.
+
 ## v3.9 Windows eşleştirme
 
 DPWS 1.1 cihaz açıklamasındaki zorunlu üretici/model alanları ve WS-MetadataExchange 2004/09 ad alanı düzeltildi. Cihaz dost adı yalnızca Cep-WebCam, üretici Olgun ve model Kamera olarak ayrı sunulur. Windows, kendi arayüzünde bu alanları parantezli bir ad olarak birleştirebilir. Yerel bağlantı testi artık WSD açıklama, başarılı yetkili SOAP çağrısı ve kimlik doğrulama durumunu da gösterir; geçmiş olay günlüğü, parola veya görüntü sunmaz. Cihaz kimliği bir kez yenilenir.
@@ -29,8 +33,8 @@ Cihaz bilgisi sorgusunda ONVIF READ_SYSTEM Digest doğrulaması, boş HTTP kimli
 
 ## Kamera
 
-Ön/arka kamera, yatay/dikey görüntü, aynalama, çift dokunarak tam ekran önizleme, çözünürlük ve Windows uyumluluk modu (480p MJPEG), H.264/MJPEG profilleri, yerel kişi ayrımı ve arka plan efektleri. Efekt modeli APK içinde çalışır. Mikrofon kaydı yoktur.
+Ön/arka kamera, yatay/dikey görüntü, aynalama, çift dokunarak tam ekran önizleme, otomatik Windows uyumlu görüntü, yumuşak kenarlı yerel kişi ayrımı ve arka plan efektleri. Efekt modeli APK içinde çalışır. Mikrofon kaydı yoktur.
 
 ## Derleme
 
-`bash scripts/build-apk.sh` (Android SDK 35, Java 17). Çıktı `out/Cep-WebCam.apk` ve SHA-256. Birim testleri özel alt ağ sınırları, Android ağ kimliği, UDP bağlantı yönlendirmesi, gerçek multicast/unicast WS-Discovery, kimlik doğrulama ve FFmpeg H.264/MJPEG kare çözme testlerini kapsar. Gerçek Android/Windows cihazında test ayrıca gereklidir. Kalıcı yayın imzası yoksa eski sürümü kaldırmanız gerekebilir.
+`bash scripts/build-apk.sh` (Android SDK 35, Java 17). Çıktı `out/Cep-WebCam.apk` ve SHA-256. Birim testleri özel alt ağ sınırları, Android ağ kimliği, UDP bağlantı yönlendirmesi, gerçek multicast/unicast WS-Discovery, kimlik doğrulama, kenar duyarlı ve zamansal kişi maskesi, FFmpeg H.264/MJPEG kare çözme testlerini kapsar. Gerçek Android/Windows cihazında test ayrıca gereklidir. Kalıcı yayın imzası yoksa eski sürümü kaldırmanız gerekebilir.
