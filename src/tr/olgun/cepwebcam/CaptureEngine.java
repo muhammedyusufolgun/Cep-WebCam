@@ -50,10 +50,10 @@ final class CaptureEngine {
     byte[] nv21,rotated;
     final ByteArrayOutputStream jpeg=new ByteArrayOutputStream(256000);
     long lastFrame;
-    CaptureEngine(Context context,boolean front,int wantedHeight,boolean mirror,int rotation,boolean portrait,int effect,java.io.File imageFile,boolean preferAvc,boolean compatibility,Listener listener) {
+    CaptureEngine(Context context,boolean front,int wantedHeight,boolean mirror,int rotation,boolean portrait,int effect,java.io.File imageFile,boolean preferAvc,Listener listener) {
         this.preferAvc=preferAvc;this.manager=(CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
         this.front=front;this.wantedHeight=wantedHeight;this.mirror=mirror;
-        int longSide=compatibility?640:Nv21.longSide(wantedHeight);outputWidth=portrait?wantedHeight:longSide;outputHeight=portrait?longSide:wantedHeight;
+        int longSide=Nv21.longSide(wantedHeight);outputWidth=portrait?wantedHeight:longSide;outputHeight=portrait?longSide:wantedHeight;
         effects=new SelfieEffects(context,effect,imageFile,outputWidth,outputHeight);
         this.displayDegrees=rotation;this.listener=listener;this.quality=wantedHeight>=1080?82:78;
     }

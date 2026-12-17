@@ -47,8 +47,8 @@ public final class MainActivity extends Activity {
     SharedPreferences credentials;
     String cameraId,cameraPassword,cameraUsername;
     int effectMode=0;
-    // Keep the already validated Windows profile; the user need not choose technical settings.
-    private static final int STREAM_HEIGHT=480,STREAM_LONG_SIDE=640;
+    // Keep the validated Windows JPEG transport, now at automatic HD resolution.
+    private static final int STREAM_HEIGHT=720,STREAM_LONG_SIDE=Nv21.longSide(STREAM_HEIGHT);
     
     int extraRotation;
     volatile long generation;
@@ -430,7 +430,7 @@ public final class MainActivity extends Activity {
     void startCapture(){
         if(!active||retiring||engine!=null)return;
         final long token=generation;final NativeCameraServer local=server;
-        engine=new CaptureEngine(this,front,STREAM_HEIGHT,mirror.isChecked(),degrees(),portrait,effectMode,backgroundFile(),false,true,new CaptureEngine.Listener(){
+        engine=new CaptureEngine(this,front,STREAM_HEIGHT,mirror.isChecked(),degrees(),portrait,effectMode,backgroundFile(),false,new CaptureEngine.Listener(){
             public void codec(boolean avc){if(generation==token&&local!=null)local.setCodec(token,avc);}
             public void avcConfig(RtpAvc.Config config){if(generation==token&&local!=null)local.publishAvcConfig(config,token);}
             public void avcFrame(RtpAvc frame){if(generation==token&&local!=null)local.publishAvc(frame,token);}
@@ -443,7 +443,7 @@ public final class MainActivity extends Activity {
                 if(generation!=token)return;lastFrameTime=now;frameWidth=w;frameHeight=h;frames++;
                 if(now-lastPreview<(fullScreen?80:100))return;
                 lastPreview=now;
-                BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=!fullScreen&&Math.max(w,h)>1200?2:1;
+                BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=!fullScreen&&Math.max(w,h)>1280?2:1;
                 Bitmap bm=BitmapFactory.decodeByteArray(jpg,0,jpg.length,options);if(bm==null)return;
                 ui.post(()->{
                     if(generation!=token||!active){bm.recycle();return;}

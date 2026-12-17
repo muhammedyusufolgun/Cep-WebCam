@@ -1,4 +1,4 @@
-# Cep-WebCam 4.0 — yerel kablosuz bilgisayar kamerası
+# Cep-WebCam 4.1 — yerel kablosuz bilgisayar kamerası
 
 Cep-WebCam, Android telefonun ön veya arka kamerasını Windows'un yerleşik ONVIF ağ kamerası keşfiyle kullanmayı hedefler. Bu sürüm yalnızca aynı yerel Wi-Fi ağına odaklanır; USB kablolu yayın, Bluetooth veya mobil ağ üzerinden yayın yoktur. Windows'a ek program veya sürücü kurulmaz. Windows'un kendi kamera ekleme işlemi ilk eşleşmede gereklidir.
 
@@ -18,6 +18,10 @@ Modem istemci izolasyonu veya Windows ağ keşfi kısıtlamaları cihazların bi
 - Yalnız aynı özel IPv4 alt ağından gelen bağlantılar kabul edilir; yayın hedefi doğru kimlik bilgilerini sunmuş ve onaylanmış tek bilgisayardır. HTTP Digest, RTSP Digest ve ONVIF WS-Security doğrulaması, yerel şifreli parola deposu ve üçüncü taraf RTP hedef engeli korunur.
 - Uygulama bulut, dış sunucu, analitik, telemetri veya dış URL kullanmaz. Telefonun Wi-Fi ağı internet erişimine sahip olsa bile uygulama dış IP adreslerine bağlantı başlatmaz. Windows'un yerleşik ONVIF desteği TLS kullanmadığından görüntü uygulama düzeyinde uçtan uca şifrelenmiş değildir; yalnızca güvenilir, WPA2/WPA3 korumalı ev ağı kullanın. Alıcı bilgisayarın görüntüyü başka yere iletmesini telefon uygulaması engelleyemez.
 - Wi-Fi değişirse, VPN açılırsa, uygulama durdurulur veya arka plana geçerse canlı yayın kapanır.
+
+## v4.1 HD görüntü
+
+Kamera ve ONVIF yayın profili otomatik olarak yatay 1280×720 (16:9), dikey 720×1280 (9:16) kullanır. Telefon önizlemesinde de HD kare korunur. Windows ile çalışan MJPEG akışı, uygulama kimliği, eşleştirme, güvenlik ve yerel kişi ayrımı değiştirilmemiştir. Windows eski çözünürlüğü önbelleğe aldıysa kamera kaydının yeniden eklenmesi gerekebilir. Entegrasyon testi her iki yönelimde gerçek HD RTSP/RTP kare çözümünü doğrular.
 
 ## v4.0 Sade kamera ve kişi ayrımı
 

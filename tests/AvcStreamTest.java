@@ -70,33 +70,37 @@ public final class AvcStreamTest {
         NativeCameraServer jpegCamera=new NativeCameraServer(LocalNetwork.loopbackForTest(),UUID.randomUUID().toString(),user,pass,new NativeCameraServer.Trust(){public String known(){return "127.0.0.1";}public void save(String p){}},r->r.finish(true),0,0,false);
         ScheduledExecutorService jpegFeed=Executors.newSingleThreadScheduledExecutor();
         try{
-            jpegCamera.setCaptureEpoch(2,640,480);jpegCamera.setCodec(2,false);
-            BufferedImage im=new BufferedImage(640,480,BufferedImage.TYPE_INT_RGB);for(int y=0;y<480;y++)for(int x=0;x<640;x++)im.setRGB(x,y,(x*257+y*659)&0xffffff);
+            jpegCamera.setCaptureEpoch(2,1280,720);jpegCamera.setCodec(2,false);
+            BufferedImage im=new BufferedImage(1280,720,BufferedImage.TYPE_INT_RGB);for(int y=0;y<720;y++)for(int x=0;x<1280;x++)im.setRGB(x,y,(x*257+y*659)&0xffffff);
             ByteArrayOutputStream b=new ByteArrayOutputStream();require(ImageIO.write(im,"jpeg",b),"JPEG encoding");byte[] jpg=b.toByteArray();
-            ScheduledFuture<?> landscapeFeed=jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(jpg,640,480,2),0,67,TimeUnit.MILLISECONDS);
+            ScheduledFuture<?> landscapeFeed=jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(jpg,1280,720,2),0,67,TimeUnit.MILLISECONDS);
+            String landscapeProfile=NativeCameraTest.call(jpegCamera,"/onvif/media_service","GetProfiles","");
+            require(landscapeProfile.contains("<tt:Width>1280</tt:Width><tt:Height>720</tt:Height>"),"advertised HD landscape profile");
+            String landscapeOptions=NativeCameraTest.call(jpegCamera,"/onvif/media_service","GetVideoEncoderConfigurationOptions","");
+            require(landscapeOptions.contains("<tt:Width>1280</tt:Width><tt:Height>720</tt:Height>")&&!landscapeOptions.contains("<tt:H264>"),"only the working JPEG HD format is advertised");
             Path fallback=dir.resolve("jpeg-decoded.txt");
             run(Arrays.asList("ffmpeg","-hide_banner","-loglevel","error","-y","-rtsp_transport","udp","-i","rtsp://"+user+":"+pass+"@127.0.0.1:"+jpegCamera.rtsp.getLocalPort()+"/live","-an","-frames:v","12","-f","framecrc",fallback.toString()),dir.resolve("jpeg-decoder.log"));
-            long decoded=Files.lines(fallback).filter(l->!l.startsWith("#")&&!l.trim().isEmpty()).count();require(decoded==12,"twelve MJPEG fallback frames");
-            System.out.println("PASS: authenticated Windows VGA compatibility MJPEG RTSP/RTP UDP: "+decoded+" decoded 640x480 frames.");
-            require(Files.readString(fallback).contains("#dimensions 0: 640x480"),"decoded landscape dimensions");
+            long decoded=Files.lines(fallback).filter(l->!l.startsWith("#")&&!l.trim().isEmpty()).count();require(decoded==12,"twelve MJPEG HD frames");
+            System.out.println("PASS: authenticated Windows HD MJPEG RTSP/RTP UDP: "+decoded+" decoded 1280x720 frames.");
+            require(Files.readString(fallback).contains("#dimensions 0: 1280x720"),"decoded landscape dimensions");
             landscapeFeed.cancel(false);
             // Orientation changes must update the advertised profile, clear the old frame
-            // epoch and transmit a real 480x640 stream, not just rotate the phone UI.
-            jpegCamera.setCaptureEpoch(3,480,640);jpegCamera.setCodec(3,false);
-            BufferedImage portrait=new BufferedImage(480,640,BufferedImage.TYPE_INT_RGB);
-            for(int y=0;y<640;y++)for(int x=0;x<480;x++)portrait.setRGB(x,y,(x*257+y*659)&0xffffff);
+            // epoch and transmit a real 720x1280 stream, not just rotate the phone UI.
+            jpegCamera.setCaptureEpoch(3,720,1280);jpegCamera.setCodec(3,false);
+            BufferedImage portrait=new BufferedImage(720,1280,BufferedImage.TYPE_INT_RGB);
+            for(int y=0;y<1280;y++)for(int x=0;x<720;x++)portrait.setRGB(x,y,(x*257+y*659)&0xffffff);
             ByteArrayOutputStream pb=new ByteArrayOutputStream();require(ImageIO.write(portrait,"jpeg",pb),"portrait JPEG encoding");
             byte[] pj=pb.toByteArray();
-            jpegCamera.publish(jpg,640,480,2);
-            require(jpegCamera.soap.width==480&&jpegCamera.soap.height==640,"old epoch cannot replace portrait dimensions");
+            jpegCamera.publish(jpg,1280,720,2);
+            require(jpegCamera.soap.width==720&&jpegCamera.soap.height==1280,"old epoch cannot replace portrait dimensions");
             String portraitProfile=NativeCameraTest.call(jpegCamera,"/onvif/media_service","GetProfiles","");
-            require(portraitProfile.contains("<tt:Width>480</tt:Width><tt:Height>640</tt:Height>"),"advertised portrait profile");
-            jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(pj,480,640,3),0,67,TimeUnit.MILLISECONDS);
+            require(portraitProfile.contains("<tt:Width>720</tt:Width><tt:Height>1280</tt:Height>"),"advertised portrait profile");
+            jpegFeed.scheduleAtFixedRate(()->jpegCamera.publish(pj,720,1280,3),0,67,TimeUnit.MILLISECONDS);
             Path portraitOut=dir.resolve("portrait-decoded.txt");
             run(Arrays.asList("ffmpeg","-hide_banner","-loglevel","error","-y","-rtsp_transport","udp","-i","rtsp://"+user+":"+pass+"@127.0.0.1:"+jpegCamera.rtsp.getLocalPort()+"/jpeg","-an","-frames:v","12","-f","framecrc",portraitOut.toString()),dir.resolve("portrait-decoder.log"));
             long portraitFrames=Files.lines(portraitOut).filter(l->!l.startsWith("#")&&!l.trim().isEmpty()).count();
-            require(portraitFrames==12&&Files.readString(portraitOut).contains("#dimensions 0: 480x640"),"twelve actual portrait MJPEG frames");
-            System.out.println("PASS: real portrait 480x640 MJPEG, 12 decoded frames after landscape-to-portrait profile switch.");
+            require(portraitFrames==12&&Files.readString(portraitOut).contains("#dimensions 0: 720x1280"),"twelve actual portrait MJPEG frames");
+            System.out.println("PASS: real portrait 720x1280 MJPEG, 12 decoded frames after landscape-to-portrait profile switch.");
         }finally{jpegFeed.shutdownNow();jpegCamera.close();}
     }
 }
